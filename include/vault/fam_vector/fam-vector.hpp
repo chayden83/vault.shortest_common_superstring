@@ -411,7 +411,7 @@ public:
         auto const index = static_cast<size_type>(pos - cbegin());
         auto const current_size = size();
         auto* data_ptr = block_.get()->data;
-        
+
         for (size_type i = index; i + 1 < current_size; ++i) {
             data_ptr[i] = std::move(data_ptr[i + 1]);
         }
