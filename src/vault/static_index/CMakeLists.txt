@@ -13,6 +13,14 @@ FetchContent_Declare(vault.pthash
 
 FetchContent_MakeAvailable(vault.pthash)
 
+FetchContent_Declare(xxhash
+  GIT_REPOSITORY https://github.com/Cyan4973/xxHash.git
+  GIT_TAG v0.8.3
+  EXCLUDE_FROM_ALL
+)
+
+FetchContent_MakeAvailable(xxhash)
+
 vault_add_library(vault.static_index)
 
 target_sources(vault.static_index PRIVATE
@@ -23,9 +31,16 @@ target_sources(vault.static_index PUBLIC FILE_SET HEADERS BASE_DIRS ${PROJECT_SO
   ${PROJECT_SOURCE_DIR}/include/vault/static_index/static_index.hpp
 )
 
+target_include_directories(vault.static_index PRIVATE
+  $<BUILD_INTERFACE:${xxhash_SOURCE_DIR}>
+)
+
+target_compile_definitions(vault.static_index PRIVATE
+  XXH_INLINE_ALL
+)
+
 target_link_libraries(vault.static_index PRIVATE
   vault::pthash
-  xxhash
 )
 
 target_link_libraries(vault.static_index PUBLIC

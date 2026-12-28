@@ -16,6 +16,7 @@ include(GNUInstallDirs)
 
 include(cmake/vault-configure.cmake)
 
+add_subdirectory(src/vault/core)
 add_subdirectory(src/vault/flat_map)
 add_subdirectory(src/vault/fam_vector)
 add_subdirectory(src/vault/algorithm)

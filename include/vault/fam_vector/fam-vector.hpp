@@ -8,16 +8,20 @@
 #include <concepts>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <new>
+#include <ranges>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
-#include <vault/fam_vector/uninitialized-copy.hpp>
-#include <vault/fam_vector/uninitialized-relocate.hpp>
+#include <vault/core/attributes.hpp>
+#include <vault/core/concepts.hpp>
+#include <vault/core/uninitialized-copy.hpp>
+#include <vault/core/uninitialized-relocate.hpp>
 
 namespace vault::containers {
 
@@ -30,8 +34,8 @@ struct alignas(std::max<std::size_t>(8, alignof(T))) fam_block {
     SizeType size;
     alignas(T) T data[];
 
-    [[nodiscard]] constexpr auto elements() noexcept -> T* { return data; }
-    [[nodiscard]] constexpr auto elements() const noexcept -> T const* { return data; }
+    [[nodiscard]] constexpr auto elements() noexcept VAULT_LIFETIMEBOUND -> T* { return data; }
+    [[nodiscard]] constexpr auto elements() const noexcept VAULT_LIFETIMEBOUND -> T const* { return data; }
 };
 
 template <typename T, typename SizeType>
@@ -39,34 +43,19 @@ struct alignas(std::max<std::size_t>(8, alignof(T))) fam_block<T, SizeType, fals
     SizeType capacity;
     SizeType size;
 
-    [[nodiscard]] auto elements() noexcept -> T* {
+    [[nodiscard]] auto elements() noexcept VAULT_LIFETIMEBOUND -> T* {
         return std::launder(reinterpret_cast<T*>(this + 1));
     }
-    [[nodiscard]] auto elements() const noexcept -> T const* {
+    [[nodiscard]] auto elements() const noexcept VAULT_LIFETIMEBOUND -> T const* {
         return std::launder(reinterpret_cast<T const*>(this + 1));
     }
 };
-
-namespace detail {
-
-template <typename It>
-concept input_iterator_like =
-    std::input_iterator<It> ||
-    (requires(It& it) {
-        typename std::iterator_traits<It>::iterator_category;
-        requires std::derived_from<typename std::iterator_traits<It>::iterator_category, std::input_iterator_tag>;
-        *it;
-        ++it;
-        { it != it } -> std::convertible_to<bool>;
-    });
-
-} // namespace detail
 
 /**
  * @brief An allocator-aware contiguous container optimized with tagged pointers.
  */
 template <typename T, typename Allocator = std::allocator<T>, typename SizeType = std::size_t>
-class fam_vector {
+class VAULT_GSL_OWNER fam_vector {
 public:
     using value_type = T;
     using allocator_type = Allocator;
@@ -96,11 +85,48 @@ private:
     static constexpr size_type max_inline_size = size_sentinel - 1;
 
     mz::tagged_ptr<block_type> block_{nullptr};
-    [[no_unique_address]] Allocator alloc_;
+    VAULT_NO_UNIQUE_ADDRESS Allocator alloc_;
 
     // ------------------------------------------------------------------------
-    // Internal Memory Management
+    // Internal Memory Management & RAII Guards
     // ------------------------------------------------------------------------
+
+    struct block_guard {
+        fam_vector* owner;
+        block_type* ptr;
+
+        block_guard(fam_vector* o, block_type* p) noexcept : owner{o}, ptr{p} {}
+        block_guard(block_guard const&) = delete;
+        auto operator=(block_guard const&) -> block_guard& = delete;
+        ~block_guard() {
+            if (ptr != nullptr) {
+                owner->deallocate_block(ptr);
+            }
+        }
+
+        [[nodiscard]] auto release() noexcept -> block_type* {
+            return std::exchange(ptr, nullptr);
+        }
+    };
+
+    struct range_guard {
+        fam_vector* owner;
+        pointer first;
+        pointer last;
+
+        range_guard(fam_vector* o, pointer f, pointer l) noexcept : owner{o}, first{f}, last{l} {}
+        range_guard(range_guard const&) = delete;
+        auto operator=(range_guard const&) -> range_guard& = delete;
+        ~range_guard() {
+            if (first != last) {
+                owner->destroy_range(first, last);
+            }
+        }
+
+        auto dismiss() noexcept -> void {
+            first = last;
+        }
+    };
 
     [[nodiscard]] static constexpr auto storage_units_needed(size_type cap) noexcept -> std::size_t {
         auto const total_bytes = sizeof(block_type) + (cap * sizeof(T));
@@ -108,11 +134,18 @@ private:
         return (total_bytes + unit_size - 1) / unit_size;
     }
 
+    [[nodiscard]] constexpr auto next_growth_capacity(size_type min_cap) const noexcept -> size_type {
+        auto const current_cap = capacity();
+        return std::max(min_cap, current_cap > 0 ? current_cap * 2 : static_cast<size_type>(1));
+    }
+
     [[nodiscard]] auto allocate_block(size_type cap) -> block_type* {
         auto storage_alloc = storage_allocator_type{alloc_};
         auto const units = storage_units_needed(cap);
         auto* raw_memory = storage_alloc_traits::allocate(storage_alloc, units);
-        return reinterpret_cast<block_type*>(raw_memory);
+        auto* raw_block = reinterpret_cast<block_type*>(raw_memory);
+        raw_block->capacity = cap;
+        return raw_block;
     }
 
     auto deallocate_block(block_type* ptr) noexcept -> void {
@@ -124,8 +157,138 @@ private:
     }
 
     auto set_size(size_type new_size) noexcept -> void {
-        block_.get()->size = new_size;
+        if (new_size > max_inline_size) [[unlikely]] {
+            block_.get()->size = new_size;
+        }
         block_.tag(new_size > max_inline_size ? size_sentinel : new_size);
+    }
+
+    auto commit_block(block_type* new_block, size_type new_size) noexcept -> void {
+        deallocate_block(block_.get());
+        block_.reset(new_block);
+        if (new_block != nullptr) {
+            set_size(new_size);
+        }
+    }
+
+    auto replace_block(block_type* new_block, size_type new_size) noexcept -> void {
+        if (block_) {
+            auto* old_block = block_.get();
+            destroy_range(old_block->elements(), old_block->elements() + size());
+        }
+        commit_block(new_block, new_size);
+    }
+
+    auto destroy_range(pointer first, pointer last) noexcept -> void {
+        vault::algorithms::destroy_range(alloc_, first, last);
+    }
+
+    template <typename U>
+    static constexpr auto assign_element(T& dst, U&& src) -> void {
+        if constexpr (std::is_assignable_v<T&, U>) {
+            dst = std::forward<U>(src);
+        } else {
+            dst = T(std::forward<U>(src));
+        }
+    }
+
+    auto default_construct_range(pointer first, size_type count) -> void {
+        if constexpr (!vault::concepts::has_custom_construct<Allocator, T>) {
+            std::uninitialized_value_construct_n(first, count);
+        } else if constexpr (noexcept(alloc_traits::construct(alloc_, first))) {
+            for (size_type i = 0; i < count; ++i) {
+                alloc_traits::construct(alloc_, first + i);
+            }
+        } else {
+            range_guard guard{this, first, first};
+            for (size_type i = 0; i < count; ++i) {
+                alloc_traits::construct(alloc_, guard.last);
+                ++guard.last;
+            }
+            guard.dismiss();
+        }
+    }
+
+    auto fill_construct_range(pointer first, size_type count, T const& value) -> void {
+        if constexpr (!vault::concepts::has_custom_construct<Allocator, T, T const&>) {
+            std::uninitialized_fill_n(first, count, value);
+        } else if constexpr (noexcept(alloc_traits::construct(alloc_, first, value))) {
+            for (size_type i = 0; i < count; ++i) {
+                alloc_traits::construct(alloc_, first + i, value);
+            }
+        } else {
+            range_guard guard{this, first, first};
+            for (size_type i = 0; i < count; ++i) {
+                alloc_traits::construct(alloc_, guard.last, value);
+                ++guard.last;
+            }
+            guard.dismiss();
+        }
+    }
+
+    template <typename It, typename Sentinel>
+    auto construct_from_sized_range(size_type count, It first, Sentinel last) -> void {
+        if (count == 0) return;
+        block_guard guard{this, allocate_block(count)};
+        auto const res = vault::algorithms::uninitialized_copy(
+            std::move(first), std::move(last), guard.ptr->elements(), alloc_
+        );
+        commit_block(guard.release(), res.value);
+    }
+
+    template <typename It, typename Sentinel>
+    auto construct_from_input_range(It first, Sentinel last) -> void {
+        try {
+            for (; first != last; ++first) {
+                emplace_back(*first);
+            }
+        } catch (...) {
+            replace_block(nullptr, 0);
+            throw;
+        }
+    }
+
+    [[nodiscard]] auto is_aliased(T const& value) const noexcept -> bool {
+        if (!block_) return false;
+        auto const* addr = std::addressof(value);
+        auto const* base = block_.get()->elements();
+        return std::greater_equal<void>{}(addr, base) && std::less<void>{}(addr, base + size());
+    }
+
+    auto relocate_to_split_block(block_type* old_block, size_type old_size, block_type* new_block, size_type split_idx, size_type gap_count) -> void {
+        if (old_block == nullptr || old_size == 0) return;
+
+        auto* old_elems = old_block->elements();
+        auto* new_elems = new_block->elements();
+
+        constexpr bool fast_or_nothrow =
+            vault::algorithms::trivially_relocatable<pointer, pointer, pointer, Allocator> ||
+            noexcept(alloc_traits::construct(alloc_, new_elems, std::move_if_noexcept(*old_elems)));
+
+        if constexpr (fast_or_nothrow) {
+            if (split_idx > 0) {
+                vault::algorithms::uninitialized_relocate(old_elems, old_elems + split_idx, new_elems, alloc_);
+            }
+            if (split_idx < old_size) {
+                vault::algorithms::uninitialized_relocate(old_elems + split_idx, old_elems + old_size, new_elems + split_idx + gap_count, alloc_);
+            }
+        } else {
+            range_guard first_guard{this, new_elems, new_elems};
+            for (size_type i = 0; i < split_idx; ++i) {
+                alloc_traits::construct(alloc_, first_guard.last, std::move_if_noexcept(old_elems[i]));
+                ++first_guard.last;
+            }
+
+            range_guard second_guard{this, new_elems + split_idx + gap_count, new_elems + split_idx + gap_count};
+            for (size_type i = split_idx; i < old_size; ++i) {
+                alloc_traits::construct(alloc_, second_guard.last, std::move_if_noexcept(old_elems[i]));
+                ++second_guard.last;
+            }
+
+            second_guard.dismiss();
+            first_guard.dismiss();
+            destroy_range(old_elems, old_elems + old_size);
+        }
     }
 
 public:
@@ -148,6 +311,9 @@ public:
 
     [[nodiscard]] auto release_raw_block() noexcept -> block_type* {
         auto* raw_ptr = block_.get();
+        if (raw_ptr != nullptr) {
+            raw_ptr->size = size();
+        }
         block_.reset();
         return raw_ptr;
     }
@@ -163,76 +329,31 @@ public:
     [[nodiscard]] explicit fam_vector(size_type count, allocator_type const& alloc = allocator_type{})
         : alloc_{alloc} {
         if (count == 0) return;
-        auto* raw_block = allocate_block(count);
-        raw_block->capacity = count;
-        block_.reset(raw_block);
-        size_type constructed = 0;
-        try {
-            for (; constructed < count; ++constructed) {
-                alloc_traits::construct(alloc_, raw_block->elements() + constructed);
-            }
-            set_size(count);
-        } catch (...) {
-            for (size_type i = 0; i < constructed; ++i) {
-                alloc_traits::destroy(alloc_, raw_block->elements() + i);
-            }
-            deallocate_block(raw_block);
-            block_.reset();
-            throw;
-        }
+        block_guard guard{this, allocate_block(count)};
+        default_construct_range(guard.ptr->elements(), count);
+        commit_block(guard.release(), count);
     }
 
     [[nodiscard]] fam_vector(size_type count, T const& value, allocator_type const& alloc = allocator_type{})
         : alloc_{alloc} {
         if (count == 0) return;
-        auto* raw_block = allocate_block(count);
-        raw_block->capacity = count;
-        block_.reset(raw_block);
-        size_type constructed = 0;
-        try {
-            for (; constructed < count; ++constructed) {
-                alloc_traits::construct(alloc_, raw_block->elements() + constructed, value);
-            }
-            set_size(count);
-        } catch (...) {
-            for (size_type i = 0; i < constructed; ++i) {
-                alloc_traits::destroy(alloc_, raw_block->elements() + i);
-            }
-            deallocate_block(raw_block);
-            block_.reset();
-            throw;
-        }
+        block_guard guard{this, allocate_block(count)};
+        fill_construct_range(guard.ptr->elements(), count, value);
+        commit_block(guard.release(), count);
     }
 
-    template <detail::input_iterator_like InputIt>
+    template <vault::concepts::input_iterator_like InputIt>
     requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
     [[nodiscard]] fam_vector(InputIt first, InputIt last, allocator_type const& alloc = allocator_type{})
         : alloc_{alloc} {
         if constexpr (std::forward_iterator<InputIt>) {
-            auto const count = static_cast<size_type>(std::distance(first, last));
-            if (count == 0) return;
-            auto* raw_block = allocate_block(count);
-            raw_block->capacity = count;
-            block_.reset(raw_block);
-            try {
-                auto const res = vault::algorithms::uninitialized_copy(first, last, raw_block->elements(), alloc_);
-                set_size(res.value);
-            } catch (...) {
-                deallocate_block(block_.get());
-                block_.reset();
-                throw;
-            }
+            construct_from_sized_range(
+                static_cast<size_type>(std::distance(first, last)),
+                std::move(first),
+                std::move(last)
+            );
         } else {
-            try {
-                for (; first != last; ++first) {
-                    emplace_back(*first);
-                }
-            } catch (...) {
-                clear();
-                deallocate_block(block_.get());
-                block_.reset();
-                throw;
-            }
+            construct_from_input_range(std::move(first), std::move(last));
         }
     }
 
@@ -242,7 +363,17 @@ public:
     template <std::ranges::input_range R>
     requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
     [[nodiscard]] fam_vector(std::from_range_t, R&& r, allocator_type const& alloc = allocator_type{})
-        : fam_vector(std::ranges::begin(r), std::ranges::end(r), alloc) {}
+        : alloc_{alloc} {
+        if constexpr (std::ranges::sized_range<R> || std::ranges::forward_range<R>) {
+            construct_from_sized_range(
+                static_cast<size_type>(std::ranges::distance(r)),
+                std::ranges::begin(r),
+                std::ranges::end(r)
+            );
+        } else {
+            construct_from_input_range(std::ranges::begin(r), std::ranges::end(r));
+        }
+    }
 
     [[nodiscard]] fam_vector(fam_vector const& other)
         : fam_vector(other.cbegin(), other.cend(), alloc_traits::select_on_container_copy_construction(other.alloc_)) {}
@@ -261,31 +392,52 @@ public:
         } else if (alloc_ == other.alloc_) {
             block_ = std::exchange(other.block_, {});
         } else {
-            // FIXME: Move iterator is never contiguous, so this pessimizes construction from contiguous iterator ranges.
-            auto temp = fam_vector{std::make_move_iterator(other.begin()), std::make_move_iterator(other.end()), alloc_};
-            block_ = std::exchange(temp.block_, {});
+            construct_from_sized_range(
+                other.size(),
+                std::make_move_iterator(other.begin()),
+                std::make_move_iterator(other.end())
+            );
         }
     }
 
     ~fam_vector() {
-        clear();
-        deallocate_block(block_.get());
+        if (block_) {
+            auto* raw_block = block_.get();
+            destroy_range(raw_block->elements(), raw_block->elements() + size());
+            deallocate_block(raw_block);
+        }
     }
 
     // ------------------------------------------------------------------------
     // Assignments
     // ------------------------------------------------------------------------
 
-    template <detail::input_iterator_like InputIt>
+    template <vault::concepts::input_iterator_like InputIt>
     requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
     auto assign(InputIt first, InputIt last) -> void {
-        auto temp = fam_vector{std::move(first), std::move(last), alloc_};
-        this->swap(temp);
+        if constexpr (std::forward_iterator<InputIt>) {
+            assign_sized_range(
+                static_cast<size_type>(std::distance(first, last)),
+                std::move(first),
+                std::move(last)
+            );
+        } else {
+            assign_input_range(std::move(first), std::move(last));
+        }
     }
 
     auto assign(size_type count, T const& value) -> void {
-        auto temp = fam_vector(count, value, alloc_);
-        this->swap(temp);
+        if (count > capacity()) {
+            auto temp = fam_vector(count, value, alloc_);
+            this->swap(temp);
+            return;
+        }
+        if (is_aliased(value)) {
+            T val_copy(value);
+            assign_fill_in_place(count, val_copy);
+            return;
+        }
+        assign_fill_in_place(count, value);
     }
 
     auto assign(std::initializer_list<T> ilist) -> void {
@@ -295,8 +447,15 @@ public:
     template <std::ranges::input_range R>
     requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
     auto assign_range(R&& rg) -> void {
-        auto temp = fam_vector(std::from_range, std::forward<R>(rg), alloc_);
-        this->swap(temp);
+        if constexpr (std::ranges::sized_range<R> || std::ranges::forward_range<R>) {
+            assign_sized_range(
+                static_cast<size_type>(std::ranges::distance(rg)),
+                std::ranges::begin(rg),
+                std::ranges::end(rg)
+            );
+        } else {
+            assign_input_range(std::ranges::begin(rg), std::ranges::end(rg));
+        }
     }
 
     auto operator=(std::initializer_list<T> ilist) -> fam_vector& {
@@ -308,30 +467,25 @@ public:
         if (this != &other) {
             if constexpr (alloc_traits::propagate_on_container_copy_assignment::value) {
                 if (alloc_ != other.alloc_) {
-                    clear();
-                    deallocate_block(block_.get());
-                    block_.reset();
+                    replace_block(nullptr, 0);
                 }
                 alloc_ = other.alloc_;
             }
-            auto temp = fam_vector{other, alloc_};
-            this->swap(temp);
+            assign(other.cbegin(), other.cend());
         }
         return *this;
     }
 
-    auto operator=(fam_vector&& other) noexcept(alloc_traits::propagate_on_container_move_assignment::value || 
+    auto operator=(fam_vector&& other) noexcept(alloc_traits::propagate_on_container_move_assignment::value ||
                                                 alloc_traits::is_always_equal::value) -> fam_vector& {
         if (this == &other) return *this;
 
         if constexpr (alloc_traits::propagate_on_container_move_assignment::value) {
-            clear();
-            deallocate_block(block_.get());
+            replace_block(nullptr, 0);
             alloc_ = std::move(other.alloc_);
             block_ = std::exchange(other.block_, {});
         } else if (alloc_ == other.alloc_) {
-            clear();
-            deallocate_block(block_.get());
+            replace_block(nullptr, 0);
             block_ = std::exchange(other.block_, {});
         } else {
             // POCMA is false and allocators are unequal. Must reallocate and move via assign.
@@ -346,9 +500,11 @@ public:
     // ------------------------------------------------------------------------
 
     [[nodiscard]] constexpr auto size() const noexcept -> size_type {
-        if (!block_) return 0; 
         auto const t = block_.tag();
-        return (t == size_sentinel) ? block_.get()->size : t;
+        if (t == size_sentinel) [[unlikely]] {
+            return block_.get()->size;
+        }
+        return t;
     }
 
     [[nodiscard]] constexpr auto capacity() const noexcept -> size_type {
@@ -381,8 +537,7 @@ public:
             return;
         }
         if (current_sz == 0) {
-            deallocate_block(block_.get());
-            block_.reset();
+            commit_block(nullptr, 0);
             return;
         }
         reallocate(current_sz);
@@ -391,151 +546,129 @@ public:
     auto resize(size_type count) -> void {
         auto const current_size = size();
         if (count < current_size) {
-            for (size_type i = count; i < current_size; ++i) {
-                alloc_traits::destroy(alloc_, block_.get()->elements() + i);
-            }
+            auto* ptr = block_.get()->elements();
+            destroy_range(ptr + count, ptr + current_size);
             set_size(count);
-        } else if (count > current_size) {
-            if (count > capacity()) {
-                grow(count);
-            }
-            auto* raw_block = block_.get();
-            size_type constructed = current_size;
-            try {
-                for (; constructed < count; ++constructed) {
-                    alloc_traits::construct(alloc_, raw_block->elements() + constructed);
-                }
-                set_size(count);
-            } catch (...) {
-                for (size_type i = current_size; i < constructed; ++i) {
-                    alloc_traits::destroy(alloc_, raw_block->elements() + i);
-                }
-                set_size(current_size);
-                throw;
-            }
+            return;
         }
+        if (count == current_size) return;
+        if (count > capacity()) {
+            grow(count);
+        }
+        default_construct_range(block_.get()->elements() + current_size, count - current_size);
+        set_size(count);
     }
 
     auto resize(size_type count, T const& value) -> void {
         auto const current_size = size();
         if (count < current_size) {
-            for (size_type i = count; i < current_size; ++i) {
-                alloc_traits::destroy(alloc_, block_.get()->elements() + i);
-            }
+            auto* ptr = block_.get()->elements();
+            destroy_range(ptr + count, ptr + current_size);
             set_size(count);
-        } else if (count > current_size) {
-            T val_copy(value);
-            if (count > capacity()) {
-                grow(count);
-            }
-            auto* raw_block = block_.get();
-            size_type constructed = current_size;
-            try {
-                for (; constructed < count; ++constructed) {
-                    alloc_traits::construct(alloc_, raw_block->elements() + constructed, val_copy);
-                }
-                set_size(count);
-            } catch (...) {
-                for (size_type i = current_size; i < constructed; ++i) {
-                    alloc_traits::destroy(alloc_, raw_block->elements() + i);
-                }
-                set_size(current_size);
-                throw;
-            }
+            return;
         }
+        if (count == current_size) return;
+        if (count > capacity()) {
+            grow_and_fill_tail(current_size, count, value);
+        } else {
+            fill_construct_range(block_.get()->elements() + current_size, count - current_size, value);
+        }
+        set_size(count);
     }
 
     // ------------------------------------------------------------------------
     // Element Access
     // ------------------------------------------------------------------------
 
-    [[nodiscard]] constexpr auto data() noexcept -> pointer {
+    [[nodiscard]] constexpr auto data() noexcept VAULT_LIFETIMEBOUND -> pointer {
         return block_ ? block_.get()->elements() : nullptr;
     }
 
-    [[nodiscard]] constexpr auto data() const noexcept -> const_pointer {
+    [[nodiscard]] constexpr auto data() const noexcept VAULT_LIFETIMEBOUND -> const_pointer {
         return block_ ? block_.get()->elements() : nullptr;
     }
 
-    [[nodiscard]] constexpr auto operator[](size_type pos) noexcept -> reference {
+    [[nodiscard]] constexpr auto operator[](size_type pos) noexcept VAULT_LIFETIMEBOUND -> reference {
         return data()[pos];
     }
 
-    [[nodiscard]] constexpr auto operator[](size_type pos) const noexcept -> const_reference {
+    [[nodiscard]] constexpr auto operator[](size_type pos) const noexcept VAULT_LIFETIMEBOUND -> const_reference {
         return data()[pos];
     }
 
-    [[nodiscard]] constexpr auto at(size_type pos) -> reference {
+    [[nodiscard]] constexpr auto at(size_type pos) VAULT_LIFETIMEBOUND -> reference {
         if (pos >= size()) {
             throw std::out_of_range("fam_vector::at: index out of range");
         }
         return data()[pos];
     }
 
-    [[nodiscard]] constexpr auto at(size_type pos) const -> const_reference {
+    [[nodiscard]] constexpr auto at(size_type pos) const VAULT_LIFETIMEBOUND -> const_reference {
         if (pos >= size()) {
             throw std::out_of_range("fam_vector::at: index out of range");
         }
         return data()[pos];
     }
 
-    [[nodiscard]] constexpr auto front() noexcept -> reference {
+    [[nodiscard]] constexpr auto front() noexcept VAULT_LIFETIMEBOUND -> reference {
         return data()[0];
     }
 
-    [[nodiscard]] constexpr auto front() const noexcept -> const_reference {
+    [[nodiscard]] constexpr auto front() const noexcept VAULT_LIFETIMEBOUND -> const_reference {
         return data()[0];
     }
 
-    [[nodiscard]] constexpr auto back() noexcept -> reference {
+    [[nodiscard]] constexpr auto back() noexcept VAULT_LIFETIMEBOUND -> reference {
         return data()[size() - 1];
     }
 
-    [[nodiscard]] constexpr auto back() const noexcept -> const_reference {
+    [[nodiscard]] constexpr auto back() const noexcept VAULT_LIFETIMEBOUND -> const_reference {
         return data()[size() - 1];
     }
 
-    [[nodiscard]] constexpr auto begin() noexcept -> iterator { return data(); }
-    [[nodiscard]] constexpr auto end() noexcept -> iterator { return data() + size(); }
-    
-    [[nodiscard]] constexpr auto begin() const noexcept -> const_iterator { return data(); }
-    [[nodiscard]] constexpr auto end() const noexcept -> const_iterator { return data() + size(); }
+    [[nodiscard]] constexpr auto begin() noexcept VAULT_LIFETIMEBOUND -> iterator { return data(); }
+    [[nodiscard]] constexpr auto end() noexcept VAULT_LIFETIMEBOUND -> iterator {
+        auto* ptr = block_.get();
+        return ptr ? ptr->elements() + size() : nullptr;
+    }
 
-    [[nodiscard]] constexpr auto cbegin() const noexcept -> const_iterator { return begin(); }
-    [[nodiscard]] constexpr auto cend() const noexcept -> const_iterator { return end(); }
+    [[nodiscard]] constexpr auto begin() const noexcept VAULT_LIFETIMEBOUND -> const_iterator { return data(); }
+    [[nodiscard]] constexpr auto end() const noexcept VAULT_LIFETIMEBOUND -> const_iterator {
+        auto const* ptr = block_.get();
+        return ptr ? ptr->elements() + size() : nullptr;
+    }
 
-    [[nodiscard]] constexpr auto rbegin() noexcept -> reverse_iterator { return reverse_iterator(end()); }
-    [[nodiscard]] constexpr auto rend() noexcept -> reverse_iterator { return reverse_iterator(begin()); }
+    [[nodiscard]] constexpr auto cbegin() const noexcept VAULT_LIFETIMEBOUND -> const_iterator { return begin(); }
+    [[nodiscard]] constexpr auto cend() const noexcept VAULT_LIFETIMEBOUND -> const_iterator { return end(); }
 
-    [[nodiscard]] constexpr auto rbegin() const noexcept -> const_reverse_iterator { return const_reverse_iterator(end()); }
-    [[nodiscard]] constexpr auto rend() const noexcept -> const_reverse_iterator { return const_reverse_iterator(begin()); }
+    [[nodiscard]] constexpr auto rbegin() noexcept VAULT_LIFETIMEBOUND -> reverse_iterator { return reverse_iterator(end()); }
+    [[nodiscard]] constexpr auto rend() noexcept VAULT_LIFETIMEBOUND -> reverse_iterator { return reverse_iterator(begin()); }
 
-    [[nodiscard]] constexpr auto crbegin() const noexcept -> const_reverse_iterator { return rbegin(); }
-    [[nodiscard]] constexpr auto crend() const noexcept -> const_reverse_iterator { return rend(); }
+    [[nodiscard]] constexpr auto rbegin() const noexcept VAULT_LIFETIMEBOUND -> const_reverse_iterator { return const_reverse_iterator(end()); }
+    [[nodiscard]] constexpr auto rend() const noexcept VAULT_LIFETIMEBOUND -> const_reverse_iterator { return const_reverse_iterator(begin()); }
+
+    [[nodiscard]] constexpr auto crbegin() const noexcept VAULT_LIFETIMEBOUND -> const_reverse_iterator { return rbegin(); }
+    [[nodiscard]] constexpr auto crend() const noexcept VAULT_LIFETIMEBOUND -> const_reverse_iterator { return rend(); }
 
     // ------------------------------------------------------------------------
     // Modifiers
     // ------------------------------------------------------------------------
 
     template <typename... Args>
-    auto emplace_back(Args&&... args) -> reference {
+    auto emplace_back(Args&&... args) VAULT_LIFETIMEBOUND -> reference {
+        auto* raw_block = block_.get();
         auto const current_size = size();
-        if (current_size == capacity()) {
-            T temp(std::forward<Args>(args)...);
-            grow(current_size + 1);
-            auto* raw_block = block_.get();
-            alloc_traits::construct(alloc_, raw_block->elements() + current_size, std::move(temp));
-        } else {
-            auto* raw_block = block_.get();
-            alloc_traits::construct(alloc_, raw_block->elements() + current_size, std::forward<Args>(args)...);
+        if (raw_block != nullptr && current_size < raw_block->capacity) [[likely]] {
+            auto* slot = raw_block->elements() + current_size;
+            alloc_traits::construct(alloc_, slot, std::forward<Args>(args)...);
+            set_size(current_size + 1);
+            return *slot;
         }
-        
-        set_size(current_size + 1);
-        return block_.get()->elements()[current_size];
+        return emplace_back_slow(std::forward<Args>(args)...);
     }
 
     template <typename... Args>
-    auto emplace(const_iterator pos, Args&&... args) -> iterator {
+    auto emplace(const_iterator pos, Args&&... args) VAULT_LIFETIMEBOUND -> iterator {
         auto const current_size = size();
         auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
         if (index >= current_size) {
@@ -543,54 +676,65 @@ public:
             return data() + index;
         }
 
-        T temp(std::forward<Args>(args)...);
         if (current_size == capacity()) {
-            grow(current_size + 1);
+            return insert_with_reallocation(index, 1, [&](pointer slot) -> void {
+                alloc_traits::construct(alloc_, slot, std::forward<Args>(args)...);
+            });
         }
+
+        T temp(std::forward<Args>(args)...);
         auto* ptr = block_.get()->elements();
         alloc_traits::construct(alloc_, ptr + current_size, std::move(ptr[current_size - 1]));
-        set_size(current_size + 1);
-
-        for (size_type i = current_size - 1; i > index; --i) {
-            ptr[i] = std::move(ptr[i - 1]);
-        }
+        std::move_backward(ptr + index, ptr + current_size - 1, ptr + current_size);
         ptr[index] = std::move(temp);
+        set_size(current_size + 1);
         return ptr + index;
     }
 
-    auto insert(const_iterator pos, T const& value) -> iterator {
+    auto insert(const_iterator pos, T const& value) VAULT_LIFETIMEBOUND -> iterator {
         return emplace(pos, value);
     }
 
-    auto insert(const_iterator pos, T&& value) -> iterator {
+    auto insert(const_iterator pos, T&& value) VAULT_LIFETIMEBOUND -> iterator {
         return emplace(pos, std::move(value));
     }
 
-    auto insert(const_iterator pos, size_type count, T const& value) -> iterator {
+    auto insert(const_iterator pos, size_type count, T const& value) VAULT_LIFETIMEBOUND -> iterator {
         auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
         if (count == 0) return data() + index;
-        T val_copy(value);
-        return insert_n_elements(index, count, [&](size_type) -> T const& { return val_copy; });
+        if (is_aliased(value)) {
+            T val_copy(value);
+            return insert_fill_impl(index, count, val_copy);
+        }
+        return insert_fill_impl(index, count, value);
     }
 
-    template <detail::input_iterator_like InputIt>
+    template <vault::concepts::input_iterator_like InputIt>
     requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
-    auto insert(const_iterator pos, InputIt first, InputIt last) -> iterator {
+    auto insert(const_iterator pos, InputIt first, InputIt last) VAULT_LIFETIMEBOUND -> iterator {
         auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
-        fam_vector temp(std::move(first), std::move(last), alloc_);
-        return insert_moved_block(index, temp);
+        if constexpr (std::forward_iterator<InputIt>) {
+            auto const count = static_cast<size_type>(std::distance(first, last));
+            return insert_range_impl(index, count, std::move(first), std::move(last));
+        } else {
+            return insert_input_range(index, std::move(first), std::move(last));
+        }
     }
 
-    auto insert(const_iterator pos, std::initializer_list<T> ilist) -> iterator {
+    auto insert(const_iterator pos, std::initializer_list<T> ilist) VAULT_LIFETIMEBOUND -> iterator {
         return insert(pos, ilist.begin(), ilist.end());
     }
 
     template <std::ranges::input_range R>
     requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
-    auto insert_range(const_iterator pos, R&& rg) -> iterator {
+    auto insert_range(const_iterator pos, R&& rg) VAULT_LIFETIMEBOUND -> iterator {
         auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
-        fam_vector temp(std::from_range, std::forward<R>(rg), alloc_);
-        return insert_moved_block(index, temp);
+        if constexpr (std::ranges::sized_range<R> || std::ranges::forward_range<R>) {
+            auto const count = static_cast<size_type>(std::ranges::distance(rg));
+            return insert_range_impl(index, count, std::ranges::begin(rg), std::ranges::end(rg));
+        } else {
+            return insert_input_range(index, std::ranges::begin(rg), std::ranges::end(rg));
+        }
     }
 
     template <std::ranges::input_range R>
@@ -616,7 +760,7 @@ public:
         }
     }
 
-    auto erase(const_iterator pos) -> iterator {
+    auto erase(const_iterator pos) VAULT_LIFETIMEBOUND -> iterator {
         if (!block_ || pos < cbegin() || pos >= cend()) {
             return end();
         }
@@ -624,15 +768,13 @@ public:
         auto const current_size = size();
         auto* data_ptr = block_.get()->elements();
 
-        for (size_type i = index; i + 1 < current_size; ++i) {
-            data_ptr[i] = std::move(data_ptr[i + 1]);
-        }
-        alloc_traits::destroy(alloc_, data_ptr + current_size - 1);
+        std::move(data_ptr + index + 1, data_ptr + current_size, data_ptr + index);
+        destroy_range(data_ptr + current_size - 1, data_ptr + current_size);
         set_size(current_size - 1);
         return data_ptr + index;
     }
 
-    auto erase(const_iterator first, const_iterator last) -> iterator {
+    auto erase(const_iterator first, const_iterator last) VAULT_LIFETIMEBOUND -> iterator {
         if (!block_ || first >= last || first >= cend()) {
             return const_cast<iterator>(first);
         }
@@ -642,24 +784,18 @@ public:
         auto const count = end_idx - start_idx;
         auto* data_ptr = block_.get()->elements();
 
-        for (size_type i = end_idx; i < current_size; ++i) {
-            data_ptr[i - count] = std::move(data_ptr[i]);
-        }
-        for (size_type i = current_size - count; i < current_size; ++i) {
-            alloc_traits::destroy(alloc_, data_ptr + i);
-        }
+        std::move(data_ptr + end_idx, data_ptr + current_size, data_ptr + start_idx);
+        destroy_range(data_ptr + current_size - count, data_ptr + current_size);
         set_size(current_size - count);
         return data_ptr + start_idx;
     }
 
     auto clear() noexcept -> void {
-        if (!block_) return; 
-        
+        if (!block_) return;
+
         auto* raw_block = block_.get();
         auto const current_size = size();
-        for (size_type i = 0; i < current_size; ++i) {
-            alloc_traits::destroy(alloc_, raw_block->elements() + i);
-        }
+        destroy_range(raw_block->elements(), raw_block->elements() + current_size);
         set_size(0);
     }
 
@@ -675,74 +811,236 @@ public:
     }
 
 private:
-    auto reallocate(size_type new_cap) -> void {
-        auto* new_raw_block = allocate_block(new_cap);
-        new_raw_block->capacity = new_cap;
+    template <typename It, typename Sentinel>
+    auto assign_sized_range(size_type count, It first, Sentinel last) -> void {
+        if (count > capacity()) {
+            fam_vector temp{alloc_};
+            temp.construct_from_sized_range(count, std::move(first), std::move(last));
+            this->swap(temp);
+            return;
+        }
+        auto const current_size = size();
+        auto* ptr = data();
+        auto const overwrite_count = std::min(current_size, count);
+        for (size_type i = 0; i < overwrite_count; ++i, (void)++first) {
+            assign_element(ptr[i], *first);
+        }
+        if (count > current_size) {
+            vault::algorithms::uninitialized_copy(std::move(first), std::move(last), ptr + current_size, alloc_);
+        } else if (count < current_size) {
+            destroy_range(ptr + count, ptr + current_size);
+        }
+        if (ptr != nullptr) {
+            set_size(count);
+        }
+    }
 
+    template <typename It, typename Sentinel>
+    auto assign_input_range(It first, Sentinel last) -> void {
+        auto const current_size = size();
+        auto* ptr = data();
+        auto* cur = ptr;
+        auto* end_ptr = ptr + current_size;
+        for (; cur != end_ptr && first != last; ++cur, (void)++first) {
+            assign_element(*cur, *first);
+        }
+        if (first == last) {
+            if (cur != end_ptr) {
+                destroy_range(cur, end_ptr);
+                set_size(static_cast<size_type>(cur - ptr));
+            }
+            return;
+        }
+        for (; first != last; ++first) {
+            emplace_back(*first);
+        }
+    }
+
+    auto assign_fill_in_place(size_type count, T const& value) -> void {
+        auto const current_size = size();
+        auto* ptr = data();
+        auto const overwrite_count = std::min(current_size, count);
+        std::fill_n(ptr, overwrite_count, value);
+        if (count > current_size) {
+            fill_construct_range(ptr + current_size, count - current_size, value);
+        } else if (count < current_size) {
+            destroy_range(ptr + count, ptr + current_size);
+        }
+        if (ptr != nullptr) {
+            set_size(count);
+        }
+    }
+
+    auto grow_and_fill_tail(size_type current_size, size_type count, T const& value) -> void {
+        if (is_aliased(value)) {
+            T val_copy(value);
+            grow(count);
+            fill_construct_range(block_.get()->elements() + current_size, count - current_size, val_copy);
+            return;
+        }
+        grow(count);
+        fill_construct_range(block_.get()->elements() + current_size, count - current_size, value);
+    }
+
+    auto reallocate(size_type new_cap) -> void {
+        block_guard bguard{this, allocate_block(new_cap)};
         auto const current_size = size();
         auto* old_raw_block = block_.get();
 
-        try {
-            if (old_raw_block != nullptr && current_size > 0) {
-                vault::algorithms::uninitialized_relocate(
-                    old_raw_block->elements(),
-                    old_raw_block->elements() + current_size,
-                    new_raw_block->elements(),
-                    alloc_
-                );
-            }
-        } catch (...) {
-            deallocate_block(new_raw_block);
-            throw;
+        if (old_raw_block != nullptr && current_size > 0) {
+            vault::algorithms::uninitialized_relocate(
+                old_raw_block->elements(),
+                old_raw_block->elements() + current_size,
+                bguard.ptr->elements(),
+                alloc_
+            );
         }
 
-        deallocate_block(old_raw_block);
-        block_.reset(new_raw_block);
-        set_size(current_size);
+        commit_block(bguard.release(), current_size);
     }
 
     auto grow(size_type min_capacity) -> void {
-        auto const current_cap = capacity();
-        auto const new_cap = std::max(min_capacity, current_cap > 0 ? current_cap * 2 : static_cast<size_type>(1));
-        reallocate(new_cap);
+        reallocate(next_growth_capacity(min_capacity));
     }
 
-    template <typename ElementProducer>
-    auto insert_n_elements(size_type index, size_type count, ElementProducer&& get_elem) -> iterator {
-        if (count == 0) return data() + index;
+    template <typename... Args>
+    VAULT_NOINLINE
+    auto emplace_back_slow(Args&&... args) VAULT_LIFETIMEBOUND -> reference {
+        auto const current_size = size();
+        auto* old_raw_block = block_.get();
+        block_guard bguard{this, allocate_block(next_growth_capacity(current_size + 1))};
+        auto* new_elems = bguard.ptr->elements();
+        auto* new_slot = new_elems + current_size;
+
+        alloc_traits::construct(alloc_, new_slot, std::forward<Args>(args)...);
+        range_guard rguard{this, new_slot, new_slot + 1};
+
+        if (old_raw_block != nullptr && current_size > 0) {
+            vault::algorithms::uninitialized_relocate(
+                old_raw_block->elements(),
+                old_raw_block->elements() + current_size,
+                new_elems,
+                alloc_
+            );
+        }
+
+        rguard.dismiss();
+        commit_block(bguard.release(), current_size + 1);
+        return *new_slot;
+    }
+
+    template <typename ConstructGapFn>
+    auto insert_with_reallocation(size_type index, size_type count, ConstructGapFn&& construct_gap) -> iterator {
+        auto const current_size = size();
+        auto* old_raw_block = block_.get();
+        block_guard bguard{this, allocate_block(next_growth_capacity(current_size + count))};
+        auto* new_elems = bguard.ptr->elements();
+
+        construct_gap(new_elems + index);
+        range_guard rguard{this, new_elems + index, new_elems + index + count};
+
+        relocate_to_split_block(old_raw_block, current_size, bguard.ptr, index, count);
+
+        rguard.dismiss();
+        commit_block(bguard.release(), current_size + count);
+        return new_elems + index;
+    }
+
+    template <typename It, typename Sentinel>
+    auto insert_input_range(size_type index, It first, Sentinel last) -> iterator {
+        auto const old_size = size();
+        for (; first != last; ++first) {
+            emplace_back(*first);
+        }
+        auto* ptr = data();
+        if (ptr != nullptr && index < old_size && size() > old_size) {
+            std::rotate(ptr + index, ptr + old_size, ptr + size());
+        }
+        return ptr + index;
+    }
+
+    auto insert_fill_impl(size_type index, size_type count, T const& value) -> iterator {
         auto const current_size = size();
         if (current_size + count > capacity()) {
-            grow(current_size + count);
+            return insert_with_reallocation(index, count, [&](pointer slot) -> void {
+                fill_construct_range(slot, count, value);
+            });
         }
+
         auto* ptr = block_.get()->elements();
-
-        for (size_type i = current_size; i > index; --i) {
-            auto const dest_idx = i - 1 + count;
-            auto const src_idx = i - 1;
-            if (dest_idx >= current_size) {
-                alloc_traits::construct(alloc_, ptr + dest_idx, std::move(ptr[src_idx]));
-            } else {
-                ptr[dest_idx] = std::move(ptr[src_idx]);
-            }
-        }
-
-        for (size_type k = 0; k < count; ++k) {
-            auto const dest_idx = index + k;
-            if (dest_idx >= current_size) {
-                alloc_traits::construct(alloc_, ptr + dest_idx, get_elem(k));
-            } else {
-                ptr[dest_idx] = get_elem(k);
-            }
+        auto const elems_after = current_size - index;
+        if (elems_after == 0) {
+            fill_construct_range(ptr + index, count, value);
+        } else if (elems_after > count) {
+            vault::algorithms::uninitialized_copy(
+                std::make_move_iterator(ptr + current_size - count),
+                std::make_move_iterator(ptr + current_size),
+                ptr + current_size,
+                alloc_
+            );
+            std::move_backward(ptr + index, ptr + current_size - count, ptr + current_size);
+            std::fill_n(ptr + index, count, value);
+        } else {
+            fill_construct_range(ptr + current_size, count - elems_after, value);
+            vault::algorithms::uninitialized_copy(
+                std::make_move_iterator(ptr + index),
+                std::make_move_iterator(ptr + current_size),
+                ptr + index + count,
+                alloc_
+            );
+            std::fill_n(ptr + index, elems_after, value);
         }
         set_size(current_size + count);
         return ptr + index;
     }
 
-    auto insert_moved_block(size_type index, fam_vector& temp) -> iterator {
-        auto const count = temp.size();
-        return insert_n_elements(index, count, [&](size_type k) -> T&& {
-            return std::move(temp[k]);
-        });
+    template <typename ForwardIt, typename Sentinel>
+    auto insert_range_impl(size_type index, size_type count, ForwardIt first, Sentinel last) -> iterator {
+        auto const current_size = size();
+        if (count == 0) return data() + index;
+        if (current_size + count > capacity()) {
+            return insert_with_reallocation(index, count, [&](pointer slot) -> void {
+                vault::algorithms::uninitialized_copy(first, last, slot, alloc_);
+            });
+        }
+
+        if constexpr (!std::forward_iterator<ForwardIt>) {
+            return insert_input_range(index, std::move(first), std::move(last));
+        } else {
+            auto* ptr = block_.get()->elements();
+            auto const elems_after = current_size - index;
+            if (elems_after == 0) {
+                vault::algorithms::uninitialized_copy(first, last, ptr + index, alloc_);
+            } else if (elems_after > count) {
+                vault::algorithms::uninitialized_copy(
+                    std::make_move_iterator(ptr + current_size - count),
+                    std::make_move_iterator(ptr + current_size),
+                    ptr + current_size,
+                    alloc_
+                );
+                std::move_backward(ptr + index, ptr + current_size - count, ptr + current_size);
+                for (size_type k = 0; k < count; ++k, (void)++first) {
+                    assign_element(ptr[index + k], *first);
+                }
+            } else {
+                auto mid = first;
+                for (size_type k = 0; k < elems_after; ++k) {
+                    ++mid;
+                }
+                vault::algorithms::uninitialized_copy(mid, last, ptr + current_size, alloc_);
+                vault::algorithms::uninitialized_copy(
+                    std::make_move_iterator(ptr + index),
+                    std::make_move_iterator(ptr + current_size),
+                    ptr + index + count,
+                    alloc_
+                );
+                for (size_type k = 0; k < elems_after; ++k, (void)++first) {
+                    assign_element(ptr[index + k], *first);
+                }
+            }
+            set_size(current_size + count);
+            return ptr + index;
+        }
     }
 };
 
@@ -759,7 +1057,10 @@ template <typename T, typename Allocator, typename SizeType>
 template <typename T, typename Allocator, typename SizeType>
 requires requires(T const& a, T const& b) { std::compare_three_way{}(a, b); }
 [[nodiscard]] auto operator<=>(fam_vector<T, Allocator, SizeType> const& lhs,
-                               fam_vector<T, Allocator, SizeType> const& rhs) {
+                               fam_vector<T, Allocator, SizeType> const& rhs)
+    -> decltype(std::lexicographical_compare_three_way(
+        lhs.begin(), lhs.end(), rhs.begin(), rhs.end(), std::compare_three_way{}
+    )) {
     return std::lexicographical_compare_three_way(
         lhs.begin(), lhs.end(), rhs.begin(), rhs.end(), std::compare_three_way{}
     );

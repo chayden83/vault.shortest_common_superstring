@@ -52,7 +52,7 @@ namespace vault::containers {
     }
 
     XXH3_state_t* get_thread_local_state() {
-      using state_ptr = std::unique_ptr<XXH3_state_t, XXH_NAMESPACEXXH_errorcode (*)(XXH3_state_t*)>;
+      using state_ptr = std::unique_ptr<XXH3_state_t, decltype(&XXH3_freeState)>;
 
       static thread_local state_ptr state{XXH3_createState(), &XXH3_freeState};
       return state.get();

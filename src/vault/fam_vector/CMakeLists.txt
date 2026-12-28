@@ -10,8 +10,10 @@ vault_add_header_only_library(vault.fam-vector)
 
 target_sources(vault.fam-vector PUBLIC FILE_SET HEADERS BASE_DIRS ${PROJECT_SOURCE_DIR}/include FILES
   ${PROJECT_SOURCE_DIR}/include/vault/fam_vector/fam-vector.hpp
-  ${PROJECT_SOURCE_DIR}/include/vault/fam_vector/uninitialized-copy.hpp
-  ${PROJECT_SOURCE_DIR}/include/vault/fam_vector/uninitialized-relocate.hpp
+)
+
+target_link_libraries(vault.fam-vector INTERFACE
+  vault::core
 )
 
 target_include_directories(vault.fam-vector INTERFACE
