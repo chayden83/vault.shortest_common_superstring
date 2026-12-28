@@ -18,11 +18,6 @@
 #include "eytzinger_layout_policy.hpp"
 #include "layout_iterator.hpp"
 
-namespace std {
-  static constexpr inline struct sorted_unique_t {
-  } const sorted_unique{};
-} // namespace std
-
 namespace eytzinger {
 
   template <typename K,

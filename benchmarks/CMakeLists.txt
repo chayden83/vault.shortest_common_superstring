@@ -7,9 +7,15 @@ FetchContent_Declare(googlebench
   GIT_REPOSITORY https://github.com/google/benchmark.git
   GIT_TAG v1.9.4
   EXCLUDE_FROM_ALL
+  SYSTEM
 )
 
 FetchContent_MakeAvailable(googlebench)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(benchmark PRIVATE -Wno-error=pedantic -Wno-c2y-extensions)
+  target_compile_options(benchmark_main PRIVATE -Wno-error=pedantic -Wno-c2y-extensions)
+endif()
 
 set(ALL_BENCHMARKS
   map_view
