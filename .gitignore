@@ -2,3 +2,4 @@
 /.cache
 
 /tests/vault/algorithm/main.cpp
+.cecli*
