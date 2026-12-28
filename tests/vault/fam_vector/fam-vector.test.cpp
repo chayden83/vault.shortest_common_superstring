@@ -1325,3 +1325,172 @@ TEST_CASE("fam_vector element access", "[fam_vector][accessors][const]") {
         REQUIRE(const_vec.cbegin() == const_vec.begin());
     }
 }
+
+// ============================================================================
+// fam_vector: Full std::vector Compatibility Tests
+// ============================================================================
+
+TEST_CASE("fam_vector std::vector compatibility - initializers and assignment", "[fam_vector][compat][assign]") {
+    SECTION("initializer_list constructor and operator=") {
+        fam_vector<int> v{1, 2, 3, 4};
+        REQUIRE(v.size() == 4);
+        REQUIRE(v[0] == 1);
+        REQUIRE(v[3] == 4);
+
+        v = {10, 20};
+        REQUIRE(v.size() == 2);
+        REQUIRE(v[0] == 10);
+        REQUIRE(v[1] == 20);
+    }
+
+    SECTION("assign overloads: count+val, ilist, assign_range") {
+        fam_vector<int> v;
+        v.assign(3, 42);
+        REQUIRE(v.size() == 3);
+        REQUIRE(v[0] == 42);
+        REQUIRE(v[2] == 42);
+
+        v.assign({100, 200});
+        REQUIRE(v.size() == 2);
+        REQUIRE(v[0] == 100);
+        REQUIRE(v[1] == 200);
+
+        std::vector<int> src{7, 8, 9};
+        v.assign_range(src);
+        REQUIRE(v.size() == 3);
+        REQUIRE(v[0] == 7);
+        REQUIRE(v[2] == 9);
+    }
+}
+
+TEST_CASE("fam_vector std::vector compatibility - bounds-checked at and reverse iterators", "[fam_vector][compat][access]") {
+    SECTION("at() throws on out of range") {
+        fam_vector<int> v{5, 6, 7};
+        REQUIRE(v.at(0) == 5);
+        REQUIRE(v.at(2) == 7);
+        REQUIRE_THROWS_AS(v.at(3), std::out_of_range);
+
+        fam_vector<int> const cv{8};
+        REQUIRE(cv.at(0) == 8);
+        REQUIRE_THROWS_AS(cv.at(1), std::out_of_range);
+    }
+
+    SECTION("rbegin, rend, crbegin, crend") {
+        fam_vector<int> v{1, 2, 3};
+        std::vector<int> backward;
+        for (auto it = v.rbegin(); it != v.rend(); ++it) {
+            backward.push_back(*it);
+        }
+        REQUIRE(backward == std::vector<int>{3, 2, 1});
+
+        fam_vector<int> const cv{10, 20};
+        REQUIRE(*cv.crbegin() == 20);
+        REQUIRE(*(cv.crend() - 1) == 10);
+    }
+}
+
+TEST_CASE("fam_vector std::vector compatibility - resize", "[fam_vector][compat][resize]") {
+    lifecycle_tracker::reset();
+    using vec_t = fam_vector<lifecycle_tracker>;
+
+    SECTION("resize default constructed") {
+        vec_t v;
+        v.resize(3);
+        REQUIRE(v.size() == 3);
+        REQUIRE(lifecycle_tracker::active_instances == 3);
+
+        v.resize(1);
+        REQUIRE(v.size() == 1);
+        REQUIRE(lifecycle_tracker::active_instances == 1);
+    }
+
+    SECTION("resize with value") {
+        vec_t v;
+        v.resize(2, lifecycle_tracker{99});
+        REQUIRE(v.size() == 2);
+        REQUIRE(v[0].id == 99);
+        REQUIRE(v[1].id == 99);
+
+        // Resize with element aliasing
+        v.resize(4, v[0]);
+        REQUIRE(v.size() == 4);
+        REQUIRE(v[2].id == 99);
+        REQUIRE(v[3].id == 99);
+    }
+}
+
+TEST_CASE("fam_vector std::vector compatibility - emplace and insert", "[fam_vector][compat][insert]") {
+    SECTION("emplace in middle") {
+        fam_vector<int> v{1, 3};
+        auto it = v.emplace(v.begin() + 1, 2);
+        REQUIRE(it == v.begin() + 1);
+        REQUIRE(v.size() == 3);
+        REQUIRE(v[0] == 1);
+        REQUIRE(v[1] == 2);
+        REQUIRE(v[2] == 3);
+    }
+
+    SECTION("insert single value, rvalue, count, and ranges") {
+        fam_vector<int> v{10, 40};
+
+        v.insert(v.begin() + 1, 20);
+        REQUIRE(v == fam_vector<int>{10, 20, 40});
+
+        int val = 30;
+        v.insert(v.begin() + 2, val);
+        REQUIRE(v == fam_vector<int>{10, 20, 30, 40});
+
+        v.insert(v.begin(), 2, 5);
+        REQUIRE(v == fam_vector<int>{5, 5, 10, 20, 30, 40});
+
+        std::vector<int> extra{1, 2};
+        v.insert(v.begin(), extra.begin(), extra.end());
+        REQUIRE(v[0] == 1);
+        REQUIRE(v[1] == 2);
+
+        v.insert(v.end(), {50, 60});
+        REQUIRE(v.back() == 60);
+
+        std::vector<int> range_src{70, 80};
+        v.insert_range(v.end(), range_src);
+        REQUIRE(v.back() == 80);
+
+        std::vector<int> app_src{90, 100};
+        v.append_range(app_src);
+        REQUIRE(v.back() == 100);
+    }
+}
+
+TEST_CASE("fam_vector std::vector compatibility - range erase", "[fam_vector][compat][erase]") {
+    fam_vector<int> v{1, 2, 3, 4, 5};
+    auto it = v.erase(v.begin() + 1, v.begin() + 4);
+    REQUIRE(v.size() == 2);
+    REQUIRE(v[0] == 1);
+    REQUIRE(v[1] == 5);
+    REQUIRE(it == v.begin() + 1);
+
+    v.erase(v.begin(), v.end());
+    REQUIRE(v.empty());
+}
+
+TEST_CASE("fam_vector std::vector compatibility - non-member operators and erase", "[fam_vector][compat][nonmember]") {
+    fam_vector<int> a{1, 2, 3};
+    fam_vector<int> b{1, 2, 3};
+    fam_vector<int> c{1, 2, 4};
+
+    REQUIRE(a == b);
+    REQUIRE(a != c);
+    REQUIRE(a < c);
+    REQUIRE(c > a);
+    REQUIRE(a <= b);
+    REQUIRE((a <=> c) == std::strong_ordering::less);
+
+    fam_vector<int> v{1, 2, 3, 2, 4, 2};
+    auto removed = vault::containers::erase(v, 2);
+    REQUIRE(removed == 3);
+    REQUIRE(v == fam_vector<int>{1, 3, 4});
+
+    auto removed_odd = vault::containers::erase_if(v, [](int x) { return x % 2 != 0; });
+    REQUIRE(removed_odd == 2);
+    REQUIRE(v == fam_vector<int>{4});
+}

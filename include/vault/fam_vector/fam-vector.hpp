@@ -4,12 +4,15 @@
 #include <mz/tagged_ptr.hpp>
 
 #include <algorithm>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -75,6 +78,8 @@ public:
     using const_pointer = value_type const*;
     using iterator = pointer;
     using const_iterator = const_pointer;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
 private:
     using block_type = fam_block<T, SizeType>;
@@ -231,9 +236,12 @@ public:
         }
     }
 
+    [[nodiscard]] fam_vector(std::initializer_list<T> init, allocator_type const& alloc = allocator_type{})
+        : fam_vector(init.begin(), init.end(), alloc) {}
+
     template <std::ranges::input_range R>
-    requires std::is_constructible_v<T, std::ranges::range_value_t<R>>
-    [[nodiscard]] explicit fam_vector(std::from_range_t, R&& r, allocator_type const& alloc = allocator_type{})
+    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    [[nodiscard]] fam_vector(std::from_range_t, R&& r, allocator_type const& alloc = allocator_type{})
         : fam_vector(std::ranges::begin(r), std::ranges::end(r), alloc) {}
 
     [[nodiscard]] fam_vector(fam_vector const& other)
@@ -273,6 +281,27 @@ public:
     auto assign(InputIt first, InputIt last) -> void {
         auto temp = fam_vector{std::move(first), std::move(last), alloc_};
         this->swap(temp);
+    }
+
+    auto assign(size_type count, T const& value) -> void {
+        auto temp = fam_vector(count, value, alloc_);
+        this->swap(temp);
+    }
+
+    auto assign(std::initializer_list<T> ilist) -> void {
+        assign(ilist.begin(), ilist.end());
+    }
+
+    template <std::ranges::input_range R>
+    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    auto assign_range(R&& rg) -> void {
+        auto temp = fam_vector(std::from_range, std::forward<R>(rg), alloc_);
+        this->swap(temp);
+    }
+
+    auto operator=(std::initializer_list<T> ilist) -> fam_vector& {
+        assign(ilist);
+        return *this;
     }
 
     auto operator=(fam_vector const& other) -> fam_vector& {
@@ -359,6 +388,63 @@ public:
         reallocate(current_sz);
     }
 
+    auto resize(size_type count) -> void {
+        auto const current_size = size();
+        if (count < current_size) {
+            for (size_type i = count; i < current_size; ++i) {
+                alloc_traits::destroy(alloc_, block_.get()->elements() + i);
+            }
+            set_size(count);
+        } else if (count > current_size) {
+            if (count > capacity()) {
+                grow(count);
+            }
+            auto* raw_block = block_.get();
+            size_type constructed = current_size;
+            try {
+                for (; constructed < count; ++constructed) {
+                    alloc_traits::construct(alloc_, raw_block->elements() + constructed);
+                }
+                set_size(count);
+            } catch (...) {
+                for (size_type i = current_size; i < constructed; ++i) {
+                    alloc_traits::destroy(alloc_, raw_block->elements() + i);
+                }
+                set_size(current_size);
+                throw;
+            }
+        }
+    }
+
+    auto resize(size_type count, T const& value) -> void {
+        auto const current_size = size();
+        if (count < current_size) {
+            for (size_type i = count; i < current_size; ++i) {
+                alloc_traits::destroy(alloc_, block_.get()->elements() + i);
+            }
+            set_size(count);
+        } else if (count > current_size) {
+            T val_copy(value);
+            if (count > capacity()) {
+                grow(count);
+            }
+            auto* raw_block = block_.get();
+            size_type constructed = current_size;
+            try {
+                for (; constructed < count; ++constructed) {
+                    alloc_traits::construct(alloc_, raw_block->elements() + constructed, val_copy);
+                }
+                set_size(count);
+            } catch (...) {
+                for (size_type i = current_size; i < constructed; ++i) {
+                    alloc_traits::destroy(alloc_, raw_block->elements() + i);
+                }
+                set_size(current_size);
+                throw;
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------
     // Element Access
     // ------------------------------------------------------------------------
@@ -376,6 +462,20 @@ public:
     }
 
     [[nodiscard]] constexpr auto operator[](size_type pos) const noexcept -> const_reference {
+        return data()[pos];
+    }
+
+    [[nodiscard]] constexpr auto at(size_type pos) -> reference {
+        if (pos >= size()) {
+            throw std::out_of_range("fam_vector::at: index out of range");
+        }
+        return data()[pos];
+    }
+
+    [[nodiscard]] constexpr auto at(size_type pos) const -> const_reference {
+        if (pos >= size()) {
+            throw std::out_of_range("fam_vector::at: index out of range");
+        }
         return data()[pos];
     }
 
@@ -404,6 +504,15 @@ public:
     [[nodiscard]] constexpr auto cbegin() const noexcept -> const_iterator { return begin(); }
     [[nodiscard]] constexpr auto cend() const noexcept -> const_iterator { return end(); }
 
+    [[nodiscard]] constexpr auto rbegin() noexcept -> reverse_iterator { return reverse_iterator(end()); }
+    [[nodiscard]] constexpr auto rend() noexcept -> reverse_iterator { return reverse_iterator(begin()); }
+
+    [[nodiscard]] constexpr auto rbegin() const noexcept -> const_reverse_iterator { return const_reverse_iterator(end()); }
+    [[nodiscard]] constexpr auto rend() const noexcept -> const_reverse_iterator { return const_reverse_iterator(begin()); }
+
+    [[nodiscard]] constexpr auto crbegin() const noexcept -> const_reverse_iterator { return rbegin(); }
+    [[nodiscard]] constexpr auto crend() const noexcept -> const_reverse_iterator { return rend(); }
+
     // ------------------------------------------------------------------------
     // Modifiers
     // ------------------------------------------------------------------------
@@ -423,6 +532,76 @@ public:
         
         set_size(current_size + 1);
         return block_.get()->elements()[current_size];
+    }
+
+    template <typename... Args>
+    auto emplace(const_iterator pos, Args&&... args) -> iterator {
+        auto const current_size = size();
+        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        if (index >= current_size) {
+            emplace_back(std::forward<Args>(args)...);
+            return data() + index;
+        }
+
+        T temp(std::forward<Args>(args)...);
+        if (current_size == capacity()) {
+            grow(current_size + 1);
+        }
+        auto* ptr = block_.get()->elements();
+        alloc_traits::construct(alloc_, ptr + current_size, std::move(ptr[current_size - 1]));
+        set_size(current_size + 1);
+
+        for (size_type i = current_size - 1; i > index; --i) {
+            ptr[i] = std::move(ptr[i - 1]);
+        }
+        ptr[index] = std::move(temp);
+        return ptr + index;
+    }
+
+    auto insert(const_iterator pos, T const& value) -> iterator {
+        return emplace(pos, value);
+    }
+
+    auto insert(const_iterator pos, T&& value) -> iterator {
+        return emplace(pos, std::move(value));
+    }
+
+    auto insert(const_iterator pos, size_type count, T const& value) -> iterator {
+        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        if (count == 0) return data() + index;
+        T val_copy(value);
+        return insert_n_elements(index, count, [&](size_type) -> T const& { return val_copy; });
+    }
+
+    template <detail::input_iterator_like InputIt>
+    requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
+    auto insert(const_iterator pos, InputIt first, InputIt last) -> iterator {
+        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        fam_vector temp(std::move(first), std::move(last), alloc_);
+        return insert_moved_block(index, temp);
+    }
+
+    auto insert(const_iterator pos, std::initializer_list<T> ilist) -> iterator {
+        return insert(pos, ilist.begin(), ilist.end());
+    }
+
+    template <std::ranges::input_range R>
+    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    auto insert_range(const_iterator pos, R&& rg) -> iterator {
+        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        fam_vector temp(std::from_range, std::forward<R>(rg), alloc_);
+        return insert_moved_block(index, temp);
+    }
+
+    template <std::ranges::input_range R>
+    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    auto append_range(R&& rg) -> void {
+        if constexpr (std::ranges::sized_range<R>) {
+            reserve(size() + static_cast<size_type>(std::ranges::size(rg)));
+        }
+        for (auto&& elem : rg) {
+            emplace_back(std::forward<decltype(elem)>(elem));
+        }
     }
 
     auto push_back(T const& value) -> void { emplace_back(value); }
@@ -451,6 +630,26 @@ public:
         alloc_traits::destroy(alloc_, data_ptr + current_size - 1);
         set_size(current_size - 1);
         return data_ptr + index;
+    }
+
+    auto erase(const_iterator first, const_iterator last) -> iterator {
+        if (!block_ || first >= last || first >= cend()) {
+            return const_cast<iterator>(first);
+        }
+        auto const current_size = size();
+        auto const start_idx = static_cast<size_type>(first - cbegin());
+        auto const end_idx = last > cend() ? current_size : static_cast<size_type>(last - cbegin());
+        auto const count = end_idx - start_idx;
+        auto* data_ptr = block_.get()->elements();
+
+        for (size_type i = end_idx; i < current_size; ++i) {
+            data_ptr[i - count] = std::move(data_ptr[i]);
+        }
+        for (size_type i = current_size - count; i < current_size; ++i) {
+            alloc_traits::destroy(alloc_, data_ptr + i);
+        }
+        set_size(current_size - count);
+        return data_ptr + start_idx;
     }
 
     auto clear() noexcept -> void {
@@ -507,11 +706,80 @@ private:
         auto const new_cap = std::max(min_capacity, current_cap > 0 ? current_cap * 2 : static_cast<size_type>(1));
         reallocate(new_cap);
     }
+
+    template <typename ElementProducer>
+    auto insert_n_elements(size_type index, size_type count, ElementProducer&& get_elem) -> iterator {
+        if (count == 0) return data() + index;
+        auto const current_size = size();
+        if (current_size + count > capacity()) {
+            grow(current_size + count);
+        }
+        auto* ptr = block_.get()->elements();
+
+        for (size_type i = current_size; i > index; --i) {
+            auto const dest_idx = i - 1 + count;
+            auto const src_idx = i - 1;
+            if (dest_idx >= current_size) {
+                alloc_traits::construct(alloc_, ptr + dest_idx, std::move(ptr[src_idx]));
+            } else {
+                ptr[dest_idx] = std::move(ptr[src_idx]);
+            }
+        }
+
+        for (size_type k = 0; k < count; ++k) {
+            auto const dest_idx = index + k;
+            if (dest_idx >= current_size) {
+                alloc_traits::construct(alloc_, ptr + dest_idx, get_elem(k));
+            } else {
+                ptr[dest_idx] = get_elem(k);
+            }
+        }
+        set_size(current_size + count);
+        return ptr + index;
+    }
+
+    auto insert_moved_block(size_type index, fam_vector& temp) -> iterator {
+        auto const count = temp.size();
+        return insert_n_elements(index, count, [&](size_type k) -> T&& {
+            return std::move(temp[k]);
+        });
+    }
 };
 
 // ------------------------------------------------------------------------
-// Non-Member ADL Swap
+// Non-Member Operators & Functions
 // ------------------------------------------------------------------------
+
+template <typename T, typename Allocator, typename SizeType>
+[[nodiscard]] auto operator==(fam_vector<T, Allocator, SizeType> const& lhs,
+                              fam_vector<T, Allocator, SizeType> const& rhs) -> bool {
+    return lhs.size() == rhs.size() && std::equal(lhs.begin(), lhs.end(), rhs.begin());
+}
+
+template <typename T, typename Allocator, typename SizeType>
+requires requires(T const& a, T const& b) { std::compare_three_way{}(a, b); }
+[[nodiscard]] auto operator<=>(fam_vector<T, Allocator, SizeType> const& lhs,
+                               fam_vector<T, Allocator, SizeType> const& rhs) {
+    return std::lexicographical_compare_three_way(
+        lhs.begin(), lhs.end(), rhs.begin(), rhs.end(), std::compare_three_way{}
+    );
+}
+
+template <typename T, typename Allocator, typename SizeType, typename U = T>
+auto erase(fam_vector<T, Allocator, SizeType>& c, U const& value) -> SizeType {
+    auto it = std::remove(c.begin(), c.end(), value);
+    auto const r = static_cast<SizeType>(c.end() - it);
+    c.erase(it, c.end());
+    return r;
+}
+
+template <typename T, typename Allocator, typename SizeType, typename Pred>
+auto erase_if(fam_vector<T, Allocator, SizeType>& c, Pred pred) -> SizeType {
+    auto it = std::remove_if(c.begin(), c.end(), pred);
+    auto const r = static_cast<SizeType>(c.end() - it);
+    c.erase(it, c.end());
+    return r;
+}
 
 template <typename T, typename Allocator, typename SizeType>
 auto swap(fam_vector<T, Allocator, SizeType>& lhs, 
