@@ -4,10 +4,12 @@
 #include <mz/tagged_ptr.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -17,14 +19,45 @@
 namespace vault::containers {
 
 /**
- * @brief Memory block containing capacity, dynamic size, and a flexible array member.
+ * @brief Memory block containing capacity, dynamic size, and an element storage area.
  */
-template <typename T, typename SizeType = std::size_t>
-struct alignas(8) fam_block {
+template <typename T, typename SizeType = std::size_t, bool TriviallyDestructible = std::is_trivially_destructible_v<T>>
+struct alignas(std::max<std::size_t>(8, alignof(T))) fam_block {
     SizeType capacity;
     SizeType size;
-    alignas(T) T data[]; 
+    alignas(T) T data[];
+
+    [[nodiscard]] constexpr auto elements() noexcept -> T* { return data; }
+    [[nodiscard]] constexpr auto elements() const noexcept -> T const* { return data; }
 };
+
+template <typename T, typename SizeType>
+struct alignas(std::max<std::size_t>(8, alignof(T))) fam_block<T, SizeType, false> {
+    SizeType capacity;
+    SizeType size;
+
+    [[nodiscard]] auto elements() noexcept -> T* {
+        return std::launder(reinterpret_cast<T*>(this + 1));
+    }
+    [[nodiscard]] auto elements() const noexcept -> T const* {
+        return std::launder(reinterpret_cast<T const*>(this + 1));
+    }
+};
+
+namespace detail {
+
+template <typename It>
+concept input_iterator_like =
+    std::input_iterator<It> ||
+    (requires(It& it) {
+        typename std::iterator_traits<It>::iterator_category;
+        requires std::derived_from<typename std::iterator_traits<It>::iterator_category, std::input_iterator_tag>;
+        *it;
+        ++it;
+        { it != it } -> std::convertible_to<bool>;
+    });
+
+} // namespace detail
 
 /**
  * @brief An allocator-aware contiguous container optimized with tagged pointers.
@@ -131,12 +164,12 @@ public:
         size_type constructed = 0;
         try {
             for (; constructed < count; ++constructed) {
-                alloc_traits::construct(alloc_, raw_block->data + constructed);
+                alloc_traits::construct(alloc_, raw_block->elements() + constructed);
             }
             set_size(count);
         } catch (...) {
             for (size_type i = 0; i < constructed; ++i) {
-                alloc_traits::destroy(alloc_, raw_block->data + i);
+                alloc_traits::destroy(alloc_, raw_block->elements() + i);
             }
             deallocate_block(raw_block);
             block_.reset();
@@ -153,12 +186,12 @@ public:
         size_type constructed = 0;
         try {
             for (; constructed < count; ++constructed) {
-                alloc_traits::construct(alloc_, raw_block->data + constructed, value);
+                alloc_traits::construct(alloc_, raw_block->elements() + constructed, value);
             }
             set_size(count);
         } catch (...) {
             for (size_type i = 0; i < constructed; ++i) {
-                alloc_traits::destroy(alloc_, raw_block->data + i);
+                alloc_traits::destroy(alloc_, raw_block->elements() + i);
             }
             deallocate_block(raw_block);
             block_.reset();
@@ -166,7 +199,7 @@ public:
         }
     }
 
-    template <std::input_iterator InputIt>
+    template <detail::input_iterator_like InputIt>
     requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
     [[nodiscard]] fam_vector(InputIt first, InputIt last, allocator_type const& alloc = allocator_type{})
         : alloc_{alloc} {
@@ -177,7 +210,7 @@ public:
             raw_block->capacity = count;
             block_.reset(raw_block);
             try {
-                auto const res = vault::algorithms::uninitialized_copy(first, last, raw_block->data, alloc_);
+                auto const res = vault::algorithms::uninitialized_copy(first, last, raw_block->elements(), alloc_);
                 set_size(res.value);
             } catch (...) {
                 deallocate_block(block_.get());
@@ -204,10 +237,10 @@ public:
         : fam_vector(std::ranges::begin(r), std::ranges::end(r), alloc) {}
 
     [[nodiscard]] fam_vector(fam_vector const& other)
-        : fam_vector(other.begin(), other.end(), alloc_traits::select_on_container_copy_construction(other.alloc_)) {}
+        : fam_vector(other.cbegin(), other.cend(), alloc_traits::select_on_container_copy_construction(other.alloc_)) {}
 
     [[nodiscard]] fam_vector(fam_vector const& other, allocator_type const& alloc)
-        : fam_vector(other.begin(), other.end(), alloc) {}
+        : fam_vector(other.cbegin(), other.cend(), alloc) {}
 
     [[nodiscard]] fam_vector(fam_vector&& other) noexcept
         : block_{std::exchange(other.block_, {})},
@@ -221,8 +254,8 @@ public:
             block_ = std::exchange(other.block_, {});
         } else {
             // FIXME: Move iterator is never contiguous, so this pessimizes construction from contiguous iterator ranges.
-            block_ = std::exchange
-               (fam_vector{std::make_move_iterator(other.begin()), std::make_move_iterator(other.end()), alloc_}.block_, {});
+            auto temp = fam_vector{std::make_move_iterator(other.begin()), std::make_move_iterator(other.end()), alloc_};
+            block_ = std::exchange(temp.block_, {});
         }
     }
 
@@ -235,7 +268,7 @@ public:
     // Assignments
     // ------------------------------------------------------------------------
 
-    template <std::input_iterator InputIt>
+    template <detail::input_iterator_like InputIt>
     requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
     auto assign(InputIt first, InputIt last) -> void {
         auto temp = fam_vector{std::move(first), std::move(last), alloc_};
@@ -331,11 +364,11 @@ public:
     // ------------------------------------------------------------------------
 
     [[nodiscard]] constexpr auto data() noexcept -> pointer {
-        return block_ ? block_.get()->data : nullptr;
+        return block_ ? block_.get()->elements() : nullptr;
     }
 
     [[nodiscard]] constexpr auto data() const noexcept -> const_pointer {
-        return block_ ? block_.get()->data : nullptr;
+        return block_ ? block_.get()->elements() : nullptr;
     }
 
     [[nodiscard]] constexpr auto operator[](size_type pos) noexcept -> reference {
@@ -382,14 +415,14 @@ public:
             T temp(std::forward<Args>(args)...);
             grow(current_size + 1);
             auto* raw_block = block_.get();
-            alloc_traits::construct(alloc_, raw_block->data + current_size, std::move(temp));
+            alloc_traits::construct(alloc_, raw_block->elements() + current_size, std::move(temp));
         } else {
             auto* raw_block = block_.get();
-            alloc_traits::construct(alloc_, raw_block->data + current_size, std::forward<Args>(args)...);
+            alloc_traits::construct(alloc_, raw_block->elements() + current_size, std::forward<Args>(args)...);
         }
         
         set_size(current_size + 1);
-        return block_.get()->data[current_size];
+        return block_.get()->elements()[current_size];
     }
 
     auto push_back(T const& value) -> void { emplace_back(value); }
@@ -399,7 +432,7 @@ public:
         auto const current_size = size();
         if (current_size > 0) {
             auto const new_size = current_size - 1;
-            alloc_traits::destroy(alloc_, block_.get()->data + new_size);
+            alloc_traits::destroy(alloc_, block_.get()->elements() + new_size);
             set_size(new_size);
         }
     }
@@ -410,7 +443,7 @@ public:
         }
         auto const index = static_cast<size_type>(pos - cbegin());
         auto const current_size = size();
-        auto* data_ptr = block_.get()->data;
+        auto* data_ptr = block_.get()->elements();
 
         for (size_type i = index; i + 1 < current_size; ++i) {
             data_ptr[i] = std::move(data_ptr[i + 1]);
@@ -426,7 +459,7 @@ public:
         auto* raw_block = block_.get();
         auto const current_size = size();
         for (size_type i = 0; i < current_size; ++i) {
-            alloc_traits::destroy(alloc_, raw_block->data + i);
+            alloc_traits::destroy(alloc_, raw_block->elements() + i);
         }
         set_size(0);
     }
@@ -453,9 +486,9 @@ private:
         try {
             if (old_raw_block != nullptr && current_size > 0) {
                 vault::algorithms::uninitialized_relocate(
-                    old_raw_block->data,
-                    old_raw_block->data + current_size,
-                    new_raw_block->data,
+                    old_raw_block->elements(),
+                    old_raw_block->elements() + current_size,
+                    new_raw_block->elements(),
                     alloc_
                 );
             }
