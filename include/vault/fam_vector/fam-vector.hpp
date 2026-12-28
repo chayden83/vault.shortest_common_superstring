@@ -8,9 +8,11 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
-#include <span>
 #include <type_traits>
 #include <utility>
+
+#include <vault/fam_vector/uninitialized-copy.hpp>
+#include <vault/fam_vector/uninitialized-relocate.hpp>
 
 namespace vault::containers {
 
