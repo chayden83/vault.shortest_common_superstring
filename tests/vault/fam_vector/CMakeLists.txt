@@ -10,6 +10,7 @@ add_executable(vault.fam-vector.tests)
 
 target_sources(vault.fam-vector.tests PRIVATE
   fam-vector.test.cpp
+  unordered-flat-multimap.test.cpp
 )
 
 target_link_libraries(vault.fam-vector.tests PRIVATE

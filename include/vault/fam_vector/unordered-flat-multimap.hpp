@@ -3,15 +3,17 @@
 
 #include <boost/unordered/unordered_flat_map.hpp>
 
+#include <algorithm>
+#include <cassert>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
-#include <new>
+#include <span>
 #include <type_traits>
 #include <utility>
-#include <span>
 
-#include "fam_vector.hpp"
+#include <vault/fam_vector/fam-vector.hpp>
 
 namespace vault::concepts {
 
@@ -52,14 +54,14 @@ template <
 class unordered_flat_multimap {
 private:
     static constexpr bool is_lsb_eligible = vault::concepts::tagged_pointer_eligible<Mapped>;
-    using payload_type = std::conditional_t<is_lsb_eligible, std::uintptr_t, void*>;
+    using payload_type = std::conditional_t<is_lsb_eligible, Mapped, void*>;
     
     // Defect Fixed: Internal rebinding ensures the underlying map gets the 8-byte payload format it needs.
     using internal_allocator_type = typename std::allocator_traits<Allocator>::template rebind_alloc<std::pair<Key const, payload_type>>;
     using mapped_allocator_type = typename std::allocator_traits<Allocator>::template rebind_alloc<Mapped>;
     
     using fam_vec_type = vault::containers::fam_vector<Mapped, mapped_allocator_type, std::size_t>;
-    using fam_block_type = typename fam_vec_type::fam_block;
+    using fam_block_type = vault::containers::fam_block<Mapped, std::size_t>;
     using underlying_map_type = boost::unordered_flat_map<Key, payload_type, Hash, KeyEqual, internal_allocator_type>;
     using alloc_traits = std::allocator_traits<Allocator>;
     
@@ -70,17 +72,17 @@ private:
     static constexpr auto ptr_mask = ~tag_bit;
 
     [[nodiscard]] static constexpr auto is_block(payload_type const payload) noexcept -> bool {
-        if constexpr (is_lsb_eligible) { return (payload & tag_bit) != 0; } 
+        if constexpr (is_lsb_eligible) { return (reinterpret_cast<std::uintptr_t>(payload) & tag_bit) != 0; } 
         else { return true; }
     }
 
     [[nodiscard]] static constexpr auto get_block(payload_type const payload) noexcept -> fam_block_type* {
-        if constexpr (is_lsb_eligible) { return reinterpret_cast<fam_block_type*>(payload & ptr_mask); } 
+        if constexpr (is_lsb_eligible) { return reinterpret_cast<fam_block_type*>(reinterpret_cast<std::uintptr_t>(payload) & ptr_mask); } 
         else { return static_cast<fam_block_type*>(payload); }
     }
 
     [[nodiscard]] static constexpr auto get_single(payload_type const payload) noexcept -> Mapped {
-        if constexpr (is_lsb_eligible) { return reinterpret_cast<Mapped>(payload); } 
+        if constexpr (is_lsb_eligible) { return payload; } 
         else { std::unreachable(); }
     }
 
@@ -105,6 +107,7 @@ private:
     class proxy_iterator {
     private:
         friend class unordered_flat_multimap;
+        template <bool> friend class proxy_iterator;
         using underlying_iter_t = std::conditional_t<IsConst, typename underlying_map_type::const_iterator, typename underlying_map_type::iterator>;
         using iter_reference = std::conditional_t<IsConst, const_reference, reference>;
 
@@ -129,19 +132,21 @@ private:
 
         [[nodiscard]] constexpr proxy_iterator() = default;
 
-        [[nodiscard]] constexpr proxy_iterator(proxy_iterator<false> const& other) requires IsConst
+        template <bool OtherConst>
+        requires (IsConst && !OtherConst)
+        [[nodiscard]] constexpr proxy_iterator(proxy_iterator<OtherConst> const& other)
             : map_it_{other.map_it_}, vec_idx_{other.vec_idx_} {}
 
         [[nodiscard]] constexpr auto operator*() const -> reference {
             auto const payload = map_it_->second;
             if constexpr (is_lsb_eligible) {
                 if (is_block(payload)) {
-                    return reference{map_it_->first, get_block(payload)->data[vec_idx_]};
+                    return reference{map_it_->first, get_block(payload)->elements()[vec_idx_]};
                 } else {
                     return reference{map_it_->first, get_single(payload)};
                 }
             } else {
-                return reference{map_it_->first, get_block(payload)->data[vec_idx_]};
+                return reference{map_it_->first, get_block(payload)->elements()[vec_idx_]};
             }
         }
 
@@ -176,7 +181,8 @@ private:
             return tmp;
         }
 
-        [[nodiscard]] constexpr auto operator==(proxy_iterator const& other) const -> bool {
+        template <bool OtherConst>
+        [[nodiscard]] constexpr auto operator==(proxy_iterator<OtherConst> const& other) const -> bool {
             return map_it_ == other.map_it_ && vec_idx_ == other.vec_idx_;
         }
     };
@@ -206,26 +212,27 @@ public:
         Hash const& hash, 
         KeyEqual const& equal = KeyEqual(), 
         Allocator const& alloc = Allocator()
-    ) : map_{hash, equal, internal_allocator_type(alloc)} {}
+    ) : map_{0, hash, equal, internal_allocator_type(alloc)} {}
 
     ~unordered_flat_multimap() { clear(); }
 
     [[nodiscard]] unordered_flat_multimap(unordered_flat_multimap const& other) 
-        : map_{alloc_traits::select_on_container_copy_construction(other.get_allocator())} { copy_elements_from(other); }
+        : map_{0, other.hash_function(), other.key_eq(), internal_allocator_type(alloc_traits::select_on_container_copy_construction(other.get_allocator()))} { copy_elements_from(other); }
 
     [[nodiscard]] unordered_flat_multimap(unordered_flat_multimap const& other, allocator_type const& alloc) 
-        : map_{internal_allocator_type(alloc)} { copy_elements_from(other); }
+        : map_{0, other.hash_function(), other.key_eq(), internal_allocator_type(alloc)} { copy_elements_from(other); }
 
     [[nodiscard]] unordered_flat_multimap(unordered_flat_multimap&& other) noexcept 
         : map_{std::move(other.map_)}, size_{std::exchange(other.size_, 0)} {}
 
     [[nodiscard]] unordered_flat_multimap(unordered_flat_multimap&& other, allocator_type const& alloc) 
-        : map_{internal_allocator_type(alloc)} {
-        if (map_.get_allocator() == internal_allocator_type(alloc)) {
+        : map_{0, other.hash_function(), other.key_eq(), internal_allocator_type(alloc)} {
+        if (map_.get_allocator() == other.map_.get_allocator()) {
             map_ = std::move(other.map_);
             size_ = std::exchange(other.size_, 0);
         } else {
             try {
+                map_.max_load_factor(other.max_load_factor());
                 map_.reserve(other.map_.size());
                 for (auto& [key, payload] : other.map_) {
                     auto const range = other.get_contiguous_range(payload);
@@ -234,7 +241,7 @@ public:
                     if constexpr (is_lsb_eligible) {
                         if (count == 1) {
                             // Extract by moving the underlying value
-                            map_.emplace(key, reinterpret_cast<std::uintptr_t>(std::move(range.front())));
+                            map_.emplace(key, std::move(range.front()));
                             continue;
                         }
                     }
@@ -243,7 +250,7 @@ public:
                     auto new_handle = fam_vec_type { 
                         std::make_move_iterator(range.begin()), 
                         std::make_move_iterator(range.end()), 
-                        alloc 
+                        mapped_allocator_type(alloc) 
                     };
                     
                     auto result = map_.emplace(key, payload_type{});
@@ -253,8 +260,8 @@ public:
                 clear(); 
                 throw; 
             }
-            other.clear(); 
             size_ = std::exchange(other.size_, 0);
+            other.clear(); 
         }
     }
 
@@ -264,11 +271,15 @@ public:
         auto temp = unordered_flat_multimap { other, new_alloc };
         clear();
         if constexpr (alloc_traits::propagate_on_container_copy_assignment::value) {
-            if (map_.get_allocator() != internal_allocator_type(new_alloc)) {
-                map_.~underlying_map_type();
-                new (&map_) underlying_map_type(std::move(temp.map_), internal_allocator_type(new_alloc));
-            } else { map_ = std::move(temp.map_); }
-        } else { map_ = std::move(temp.map_); }
+            if (map_.get_allocator() != temp.map_.get_allocator()) {
+                map_ = temp.map_;
+            } else {
+                map_ = std::move(temp.map_);
+            }
+        } else {
+            map_ = std::move(temp.map_);
+        }
+        temp.map_.clear();
         size_ = std::exchange(temp.size_, 0);
         return *this;
     }
@@ -277,17 +288,19 @@ public:
         if (this == &other) { return *this; }
         if constexpr (alloc_traits::propagate_on_container_move_assignment::value) {
             clear();
-            map_.~underlying_map_type();
-            new (&map_) underlying_map_type(std::move(other.map_));
+            map_ = std::move(other.map_);
+            other.map_.clear();
             size_ = std::exchange(other.size_, 0);
         } else if (map_.get_allocator() == other.map_.get_allocator()) {
             clear();
             map_ = std::move(other.map_);
+            other.map_.clear();
             size_ = std::exchange(other.size_, 0);
         } else {
             auto temp = unordered_flat_multimap { std::move(other), get_allocator() };
             clear();
             map_ = std::move(temp.map_);
+            temp.map_.clear();
             size_ = std::exchange(temp.size_, 0);
         }
         return *this;
@@ -307,7 +320,7 @@ public:
             }
         }
         
-        auto handle = fam_vec_type::adopt_raw_block(get_block(payload), get_allocator());
+        auto handle = fam_vec_type::adopt_raw_block(get_block(payload), mapped_allocator_type(get_allocator()));
         try { 
             handle.erase(handle.begin() + pos.vec_idx_); 
         } catch (...) {
@@ -321,9 +334,10 @@ public:
             return iterator { next_map_it, 0 }; 
         } 
         
+        auto const remaining_size = handle.size();
         mut_it->second = release_as_payload(handle);
         
-        if (pos.vec_idx_ < handle.size()) { 
+        if (pos.vec_idx_ < remaining_size) { 
             return iterator { mut_it, pos.vec_idx_ }; 
         } else { 
             ++mut_it; 
@@ -332,18 +346,17 @@ public:
     }
 
 private:
-private:
     /**
      * @brief Mutable contiguous range accessor.
      */
     [[nodiscard]] constexpr auto get_contiguous_range(payload_type& payload) noexcept -> std::span<Mapped> {
         if constexpr (is_lsb_eligible) {
             if (!is_block(payload)) {
-                return {reinterpret_cast<Mapped*>(&payload), 1};
+                return {&payload, 1};
             }
         }
         auto* blk = get_block(payload);
-        return {blk->data, blk->size};
+        return {blk->elements(), blk->size};
     }
 
     /**
@@ -352,11 +365,11 @@ private:
     [[nodiscard]] constexpr auto get_contiguous_range(payload_type const& payload) const noexcept -> std::span<Mapped const> {
         if constexpr (is_lsb_eligible) {
             if (!is_block(payload)) {
-                return {reinterpret_cast<Mapped const*>(&payload), 1};
+                return {&payload, 1};
             }
         }
         auto const* blk = get_block(payload);
-        return {blk->data, blk->size};
+        return {blk->elements(), blk->size};
     }
 
     /**
@@ -365,7 +378,7 @@ private:
      */
     [[nodiscard]] auto release_as_payload(fam_vec_type& handle) noexcept -> payload_type {
         if constexpr (is_lsb_eligible) {
-            return reinterpret_cast<std::uintptr_t>(handle.release_raw_block()) | tag_bit;
+            return reinterpret_cast<Mapped>(reinterpret_cast<std::uintptr_t>(handle.release_raw_block()) | tag_bit);
         } else {
             return handle.release_raw_block();
         }
@@ -378,11 +391,12 @@ private:
         if constexpr (is_lsb_eligible) {
             if (!is_block(payload)) { return; }
         }
-        auto handle = fam_vec_type::adopt_raw_block(get_block(payload), get_allocator());
+        auto handle = fam_vec_type::adopt_raw_block(get_block(payload), mapped_allocator_type(get_allocator()));
     }
 
     auto copy_elements_from(unordered_flat_multimap const& other) -> void {
         try {
+            map_.max_load_factor(other.max_load_factor());
             map_.reserve(other.map_.size());
             for (auto const& [key, payload] : other.map_) {
                 auto const range = other.get_contiguous_range(payload);
@@ -390,13 +404,13 @@ private:
                 
                 if constexpr (is_lsb_eligible) {
                     if (count == 1) {
-                        map_.emplace(key, reinterpret_cast<std::uintptr_t>(range.front()));
+                        map_.emplace(key, range.front());
                         continue;
                     }
                 }
                 
                 // Directly triggers the AAC-compliant range constructor using span iterators
-                auto handle = fam_vec_type { range.begin(), range.end(), get_allocator() };
+                auto handle = fam_vec_type { range.begin(), range.end(), mapped_allocator_type(get_allocator()) };
                 
                 auto result = map_.emplace(key, payload_type{});
                 result.first->second = release_as_payload(handle);
@@ -418,9 +432,9 @@ private:
         if (result.second) {
             try {
                 if constexpr (is_lsb_eligible) {
-                    payload = reinterpret_cast<std::uintptr_t>(mapped);
+                    payload = static_cast<Mapped>(std::forward<V>(mapped));
                 } else {
-                    auto handle = fam_vec_type { get_allocator() };
+                    auto handle = fam_vec_type { mapped_allocator_type(get_allocator()) };
                     handle.push_back(std::forward<V>(mapped));
                     payload = release_as_payload(handle);
                 }
@@ -435,7 +449,7 @@ private:
         // Key exists, converting inline to block
         if constexpr (is_lsb_eligible) {
             if (!is_block(payload)) {
-                auto handle = fam_vec_type { get_allocator() };
+                auto handle = fam_vec_type { mapped_allocator_type(get_allocator()) };
                 handle.reserve(2);
                 handle.push_back(get_single(payload));
                 handle.push_back(std::forward<V>(mapped));
@@ -447,7 +461,7 @@ private:
         }
         
         // Key exists, appending to existing block
-        auto handle = fam_vec_type::adopt_raw_block(get_block(payload), get_allocator());
+        auto handle = fam_vec_type::adopt_raw_block(get_block(payload), mapped_allocator_type(get_allocator()));
         try {
             handle.push_back(std::forward<V>(mapped));
             auto const new_idx = handle.size() - 1;
@@ -545,16 +559,24 @@ public:
     }
 
     auto erase(const_iterator first, const_iterator last) -> iterator {
+        if (first == last) {
+            return first == cend() ? end() : iterator { map_.find(first.map_it_->first), first.vec_idx_ };
+        }
+        iterator next = end();
         while (first != last) {
             if (first.map_it_ == last.map_it_) {
                 auto const distance = last.vec_idx_ - first.vec_idx_;
-                for (size_type i = 0; i < distance; ++i) { first = erase(first); }
-                return first;
+                for (size_type i = 0; i < distance; ++i) {
+                    next = erase(first);
+                    first = next;
+                }
+                return next;
             } else { 
-                first = erase(first); 
+                next = erase(first);
+                first = next;
             }
         }
-        return iterator { first.map_it_, first.vec_idx_ };
+        return next;
     }
 
     template <typename K>
@@ -573,7 +595,7 @@ public:
         return count;
     }
 
-    auto swap(unordered_flat_multimap& other) noexcept -> void {
+    auto swap(unordered_flat_multimap& other) noexcept(noexcept(map_.swap(other.map_))) -> void {
         map_.swap(other.map_);
         std::swap(size_, other.size_);
     }
@@ -641,7 +663,7 @@ public:
     requires std::is_lvalue_reference_v<Self&&> && 
              requires(underlying_map_type const& m, K const& k) { m.find(k); }
     [[nodiscard]] auto mapped_values(this Self&& self, K const& key) 
-        -> std::span<std::remove_reference_t<std::forward_like_t<Self, Mapped>>> {
+        -> std::span<std::conditional_t<std::is_const_v<std::remove_reference_t<Self>>, Mapped const, Mapped>> {
         
         if (auto it = self.map_.find(key); it == self.map_.end()) {
             return {}; 

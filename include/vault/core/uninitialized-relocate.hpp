@@ -6,6 +6,7 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
@@ -31,25 +32,23 @@ namespace detail {
 
 template <typename I, typename S, typename O, typename Alloc>
 constexpr auto relocate_loop(I first, S last, O out, Alloc& alloc) -> std::ranges::in_out_result<I, O> {
-    using alloc_traits = std::allocator_traits<Alloc>;
-
     O current_out = out;
     I current_in = first;
 
     constexpr bool is_nothrow =
-        noexcept(alloc_traits::construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in))) &&
+        noexcept(detail::allocator_construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in))) &&
         noexcept(*current_in) &&
         noexcept(++current_in) &&
         noexcept(current_in != last);
 
     if constexpr (is_nothrow) {
         for (; current_in != last; ++current_in, (void)++current_out) {
-            alloc_traits::construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
+            detail::allocator_construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
         }
     } else {
         try {
             for (; current_in != last; ++current_in, (void)++current_out) {
-                alloc_traits::construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
+                detail::allocator_construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
             }
         } catch (...) {
             vault::algorithms::destroy_range(alloc, out, current_out);
@@ -70,10 +69,13 @@ constexpr auto relocate_loop(I first, S last, O out, Alloc& alloc) -> std::range
  *          Upon success, source elements are destroyed.
  */
 struct uninitialized_relocate_fn {
-    template <std::forward_iterator I, std::sentinel_for<I> S, typename O, typename Alloc>
-    requires std::is_constructible_v<std::iter_value_t<O>, decltype(std::move_if_noexcept(*std::declval<I&>()))>
-    static constexpr auto operator()(I first, S last, O out, Alloc& alloc) -> std::ranges::in_out_result<I, O> {
+    template <std::forward_iterator I, std::sentinel_for<I> S, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
+    requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, decltype(std::move_if_noexcept(*std::declval<I&>()))> &&
+             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>> &&
+             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<I>>
+    static constexpr auto operator()(I first, S last, O out, Alloc&& alloc = Alloc{}) -> std::ranges::in_out_result<I, O> {
         using T = std::iter_value_t<O>;
+        using alloc_t = std::remove_cvref_t<Alloc>;
 
         if !consteval {
             if constexpr (std::contiguous_iterator<O>) {
@@ -81,7 +83,7 @@ struct uninitialized_relocate_fn {
                 assert(address % alignof(T) == 0 && "vault::algorithms::uninitialized_relocate: Destination is misaligned!");
             }
 
-            if constexpr (trivially_relocatable<I, S, O, Alloc>) {
+            if constexpr (trivially_relocatable<I, S, O, alloc_t>) {
                 auto const count = static_cast<std::size_t>(last - first);
                 if (count > 0) {
                     std::memcpy(std::to_address(out), std::to_address(first), count * sizeof(T));
@@ -93,18 +95,17 @@ struct uninitialized_relocate_fn {
         return detail::relocate_loop(std::move(first), std::move(last), std::move(out), alloc);
     }
 
-    template <std::forward_iterator I, std::sentinel_for<I> S, typename O, typename Alloc>
-    requires (!std::is_lvalue_reference_v<Alloc>) &&
-             std::is_constructible_v<std::iter_value_t<O>, decltype(std::move_if_noexcept(*std::declval<I&>()))>
-    static constexpr auto operator()(I first, S last, O out, Alloc&& alloc) -> std::ranges::in_out_result<I, O> {
-        return operator()(std::move(first), std::move(last), std::move(out), alloc);
-    }
-
-    template <std::forward_iterator I, std::sentinel_for<I> S, typename O>
-    requires std::is_constructible_v<std::iter_value_t<O>, decltype(std::move_if_noexcept(*std::declval<I&>()))>
-    static constexpr auto operator()(I first, S last, O out) -> std::ranges::in_out_result<I, O> {
-        std::allocator<std::iter_value_t<O>> alloc{};
-        return operator()(std::move(first), std::move(last), std::move(out), alloc);
+    template <std::ranges::forward_range R, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
+    requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, decltype(std::move_if_noexcept(*std::ranges::begin(std::declval<R&>())))> &&
+             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>> &&
+             vault::concepts::allocator_destroyable<Alloc, std::ranges::range_value_t<R>>
+    static constexpr auto operator()(R&& r, O out, Alloc&& alloc = Alloc{}) -> std::ranges::in_out_result<std::ranges::borrowed_iterator_t<R>, O> {
+        auto res = operator()(std::ranges::begin(r), std::ranges::end(r), std::move(out), alloc);
+        if constexpr (std::ranges::borrowed_range<R>) {
+            return res;
+        } else {
+            return {std::ranges::dangling{}, std::move(res.out)};
+        }
     }
 };
 

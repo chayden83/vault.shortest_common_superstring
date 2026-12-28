@@ -28,6 +28,16 @@ concept has_custom_destroy = requires(Alloc& a, T* p) {
     a.destroy(p);
 };
 
+template <typename Alloc, typename T, typename... Args>
+concept allocator_constructible =
+    has_custom_construct<std::remove_reference_t<Alloc>, T, Args...> ||
+    (!has_custom_construct<std::remove_cvref_t<Alloc>, T, Args...> && std::is_constructible_v<T, Args...>);
+
+template <typename Alloc, typename T>
+concept allocator_destroyable =
+    has_custom_destroy<std::remove_reference_t<Alloc>, T> ||
+    (!has_custom_destroy<std::remove_cvref_t<Alloc>, T> && std::is_destructible_v<T>);
+
 template <typename It>
 struct is_move_iterator : std::false_type {};
 

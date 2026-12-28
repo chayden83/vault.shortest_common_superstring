@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <compare>
-#include <concepts>
 #include <cstddef>
 #include <cstring>
 #include <functional>
@@ -343,7 +342,7 @@ public:
     }
 
     template <vault::concepts::input_iterator_like InputIt>
-    requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
+    requires vault::concepts::allocator_constructible<Allocator, T, std::iter_reference_t<InputIt>>
     [[nodiscard]] fam_vector(InputIt first, InputIt last, allocator_type const& alloc = allocator_type{})
         : alloc_{alloc} {
         if constexpr (std::forward_iterator<InputIt>) {
@@ -361,7 +360,7 @@ public:
         : fam_vector(init.begin(), init.end(), alloc) {}
 
     template <std::ranges::input_range R>
-    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    requires vault::concepts::allocator_constructible<Allocator, T, std::ranges::range_reference_t<R>>
     [[nodiscard]] fam_vector(std::from_range_t, R&& r, allocator_type const& alloc = allocator_type{})
         : alloc_{alloc} {
         if constexpr (std::ranges::sized_range<R> || std::ranges::forward_range<R>) {
@@ -413,7 +412,7 @@ public:
     // ------------------------------------------------------------------------
 
     template <vault::concepts::input_iterator_like InputIt>
-    requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
+    requires vault::concepts::allocator_constructible<Allocator, T, std::iter_reference_t<InputIt>>
     auto assign(InputIt first, InputIt last) -> void {
         if constexpr (std::forward_iterator<InputIt>) {
             assign_sized_range(
@@ -445,7 +444,7 @@ public:
     }
 
     template <std::ranges::input_range R>
-    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    requires vault::concepts::allocator_constructible<Allocator, T, std::ranges::range_reference_t<R>>
     auto assign_range(R&& rg) -> void {
         if constexpr (std::ranges::sized_range<R> || std::ranges::forward_range<R>) {
             assign_sized_range(
@@ -710,7 +709,7 @@ public:
     }
 
     template <vault::concepts::input_iterator_like InputIt>
-    requires std::is_constructible_v<T, std::iter_reference_t<InputIt>>
+    requires vault::concepts::allocator_constructible<Allocator, T, std::iter_reference_t<InputIt>>
     auto insert(const_iterator pos, InputIt first, InputIt last) VAULT_LIFETIMEBOUND -> iterator {
         auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
         if constexpr (std::forward_iterator<InputIt>) {
@@ -726,7 +725,7 @@ public:
     }
 
     template <std::ranges::input_range R>
-    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    requires vault::concepts::allocator_constructible<Allocator, T, std::ranges::range_reference_t<R>>
     auto insert_range(const_iterator pos, R&& rg) VAULT_LIFETIMEBOUND -> iterator {
         auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
         if constexpr (std::ranges::sized_range<R> || std::ranges::forward_range<R>) {
@@ -738,7 +737,7 @@ public:
     }
 
     template <std::ranges::input_range R>
-    requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+    requires vault::concepts::allocator_constructible<Allocator, T, std::ranges::range_reference_t<R>>
     auto append_range(R&& rg) -> void {
         if constexpr (std::ranges::sized_range<R>) {
             reserve(size() + static_cast<size_type>(std::ranges::size(rg)));

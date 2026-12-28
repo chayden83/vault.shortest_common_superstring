@@ -3,10 +3,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
+#include <new>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -18,7 +22,7 @@
 // ============================================================================
 
 // 1. Valid Target: Alignment >= 2 guarantees the LSB is always 0.
-struct alignas(2) valid_mapped_target {
+struct valid_mapped_target {
     int id;
 };
 
@@ -37,9 +41,74 @@ static_assert(!vault::concepts::tagged_pointer_eligible<std::uintptr_t>); // Not
 // Type Aliases & Mocks
 // ============================================================================
 
+namespace {
+
+struct throwing_allocator_base {
+    static inline bool should_throw = false;
+};
+
+template <typename T>
+struct throwing_allocator : throwing_allocator_base {
+    using value_type = T;
+
+    throwing_allocator() noexcept = default;
+    template <typename U>
+    throwing_allocator(throwing_allocator<U> const&) noexcept {}
+
+    [[nodiscard]] auto allocate(std::size_t n) -> T* {
+        if (should_throw) {
+            throw std::bad_alloc{};
+        }
+        return static_cast<T*>(::operator new(n * sizeof(T)));
+    }
+
+    auto deallocate(T* p, std::size_t) noexcept -> void {
+        ::operator delete(p);
+    }
+
+    auto operator==(throwing_allocator const&) const noexcept -> bool { return true; }
+    auto operator!=(throwing_allocator const&) const noexcept -> bool { return false; }
+};
+
+template <typename T>
+struct strict_map_allocator {
+    using value_type = T;
+    using propagate_on_container_move_assignment = std::false_type;
+    using is_always_equal = std::false_type;
+
+    int id;
+    strict_map_allocator(int i = 0) noexcept : id{i} {}
+    template <typename U>
+    strict_map_allocator(strict_map_allocator<U> const& o) noexcept : id{o.id} {}
+
+    [[nodiscard]] auto allocate(std::size_t n) -> T* { return static_cast<T*>(::operator new(n * sizeof(T))); }
+    auto deallocate(T* p, std::size_t) noexcept -> void { ::operator delete(p); }
+    auto operator==(strict_map_allocator const& rhs) const noexcept -> bool { return id == rhs.id; }
+    auto operator!=(strict_map_allocator const& rhs) const noexcept -> bool { return id != rhs.id; }
+};
+
+template <typename T>
+struct stateful_test_allocator {
+    using value_type = T;
+    using propagate_on_container_move_assignment = std::false_type;
+    using is_always_equal = std::false_type;
+
+    int id;
+    explicit stateful_test_allocator(int i = 0) noexcept : id{i} {}
+    template <typename U>
+    stateful_test_allocator(stateful_test_allocator<U> const& o) noexcept : id{o.id} {}
+
+    [[nodiscard]] auto allocate(std::size_t n) -> T* { return static_cast<T*>(::operator new(n * sizeof(T))); }
+    auto deallocate(T* p, std::size_t) noexcept -> void { ::operator delete(p); }
+    auto operator==(stateful_test_allocator const& rhs) const noexcept -> bool { return id == rhs.id; }
+    auto operator!=(stateful_test_allocator const& rhs) const noexcept -> bool { return id != rhs.id; }
+};
+
+} // namespace
+
 using test_key_t = int;
 using test_mapped_t = valid_mapped_target*;
-using map_type = vault::unordered_indirect_multimap<test_key_t, test_mapped_t>;
+using map_type = vault::unordered_flat_multimap<test_key_t, test_mapped_t>;
 
 // Helper to generate distinct mapped pointers for testing
 static valid_mapped_target targets[100];
@@ -246,11 +315,11 @@ TEST_CASE("unordered_indirect_multimap proxy iterator mechanics", "[multimap][it
 
     SECTION("Iterator category and traits are compliant") {
         using iter_t = map_type::iterator;
-        static_assert(std::is_same_v<iter_t::iterator_category, std::forward_iterator_tag>);
+        static_assert(std::is_same_v<iter_t::iterator_category, std::input_iterator_tag>);
+        static_assert(std::is_same_v<iter_t::iterator_concept, std::forward_iterator_tag>);
         static_assert(std::is_same_v<iter_t::value_type, map_type::value_type>);
         static_assert(std::is_same_v<iter_t::difference_type, std::ptrdiff_t>);
         static_assert(std::is_same_v<iter_t::reference, map_type::reference>);
-        static_assert(std::is_same_v<iter_t::pointer, map_type::pointer>);
     }
 
     SECTION("operator* yields valid const reference via std::optional synthesis") {
@@ -263,7 +332,7 @@ TEST_CASE("unordered_indirect_multimap proxy iterator mechanics", "[multimap][it
 
     SECTION("operator-> returns safely cached pointer to synthesized value") {
         auto it = map.find(55);
-        map_type::pointer ptr = it.operator->();
+        auto ptr = it.operator->();
         
         REQUIRE(ptr->first == 55);
         REQUIRE(ptr->second == p1);
@@ -535,10 +604,19 @@ TEST_CASE("unordered_indirect_multimap clear and swap", "[multimap][modifiers]")
 // Exception Safety (Anti-Dangling Guarantees)
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap exception safety and rollback", "[multimap][exception]") {
+TEST_CASE("unordered_flat_multimap exception safety and rollback", "[multimap][exception]") {
+    using throwing_alloc_t = throwing_allocator<std::pair<test_key_t const, test_mapped_t>>;
+    using throwing_map_t = vault::unordered_flat_multimap<
+        test_key_t,
+        test_mapped_t,
+        boost::hash<test_key_t>,
+        std::equal_to<test_key_t>,
+        throwing_alloc_t
+    >;
+
     // Reset our mock throwing allocator before we begin
-    throwing_allocator<std::pair<test_key_t const, std::uintptr_t>>::should_throw = false;
-    map_type map;
+    throwing_alloc_t::should_throw = false;
+    throwing_map_t map;
     
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -550,12 +628,13 @@ TEST_CASE("unordered_indirect_multimap exception safety and rollback", "[multima
         
         // Transitioning to a block requires allocating a fam_vector block.
         // We trigger an exception here.
-        throwing_allocator<std::pair<test_key_t const, std::uintptr_t>>::should_throw = true;
+        throwing_alloc_t::should_throw = true;
 
         REQUIRE_THROWS_AS(map.emplace(10, p2), std::bad_alloc);
+        throwing_alloc_t::should_throw = false;
         
         // Anti-dangling verification:
-        // The catch block inside `insert` MUST have restored the original inline tagged pointer.
+        // The inline tagged pointer must remain intact after failed block transition.
         REQUIRE(map.size() == 1);
         REQUIRE(map.count(10) == 1);
         
@@ -563,8 +642,6 @@ TEST_CASE("unordered_indirect_multimap exception safety and rollback", "[multima
         REQUIRE(it != map.end());
         REQUIRE(it->first == 10);
         REQUIRE(it->second == p1); // Uncorrupted inline value
-        
-        throwing_allocator<std::pair<test_key_t const, std::uintptr_t>>::should_throw = false;
     }
 
     SECTION("Rollback on block expansion failure") {
@@ -574,12 +651,13 @@ TEST_CASE("unordered_indirect_multimap exception safety and rollback", "[multima
         
         // The block capacity is 2. Emplacing a 3rd element requires the fam_vector handle
         // to reallocate (exponential growth to 4). We trigger the throw on reallocate.
-        throwing_allocator<std::pair<test_key_t const, std::uintptr_t>>::should_throw = true;
+        throwing_alloc_t::should_throw = true;
 
         REQUIRE_THROWS_AS(map.emplace(20, p3), std::bad_alloc);
+        throwing_alloc_t::should_throw = false;
         
         // Anti-dangling verification:
-        // The exception unwinds through `insert`. The map MUST call `release_raw_block()`
+        // The exception unwinds through `insert_impl`. The map MUST call `release_raw_block()`
         // on the transient `fam_vector` handle, re-apply the tag bit, and write it back.
         REQUIRE(map.size() == 2);
         REQUIRE(map.count(20) == 2);
@@ -596,22 +674,18 @@ TEST_CASE("unordered_indirect_multimap exception safety and rollback", "[multima
         }
         REQUIRE(found_p1);
         REQUIRE(found_p2);
-        
-        throwing_allocator<std::pair<test_key_t const, std::uintptr_t>>::should_throw = false;
     }
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Observers, Type Traits, and Global Erasure
+// unordered_flat_multimap: Observers, Type Traits, and Global Erasure
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap deleted constructors", "[multimap][type_traits]") {
-    // The architecture intentionally deletes copy and move operations to enforce 
-    // safe lifecycle management of the raw heap blocks and flat map topology.
-    static_assert(!std::is_copy_constructible_v<map_type>);
-    static_assert(!std::is_move_constructible_v<map_type>);
-    static_assert(!std::is_copy_assignable_v<map_type>);
-    static_assert(!std::is_move_assignable_v<map_type>);
+TEST_CASE("unordered_flat_multimap special member traits", "[multimap][type_traits]") {
+    static_assert(std::is_copy_constructible_v<map_type>);
+    static_assert(std::is_move_constructible_v<map_type>);
+    static_assert(std::is_copy_assignable_v<map_type>);
+    static_assert(std::is_move_assignable_v<map_type>);
     static_assert(std::is_swappable_v<map_type>);
 }
 
@@ -683,9 +757,6 @@ TEST_CASE("unordered_indirect_multimap cross-type iterator comparison", "[multim
 // unordered_indirect_multimap: Allocator-Aware Container (AAC) Conformance
 // ============================================================================
 
-#include <memory>
-#include <type_traits>
-
 namespace {
     // AAC Mock Allocator to verify std::uses_allocator routing
     template <typename T>
@@ -711,13 +782,13 @@ namespace {
     };
 } // namespace
 
-TEST_CASE("unordered_indirect_multimap standard allocator-aware requirements", "[multimap][allocator][aac]") {
+TEST_CASE("unordered_flat_multimap standard allocator-aware requirements", "[multimap][allocator][aac]") {
     using test_key_t = int;
-    struct alignas(2) mock_mapped { int id; };
+    struct mock_mapped { int id; };
     using test_mapped_t = mock_mapped*;
 
-    using alloc_t = map_aac_tracker_allocator<std::pair<test_key_t const, std::uintptr_t>>;
-    using map_t = vault::unordered_indirect_multimap<
+    using alloc_t = map_aac_tracker_allocator<std::pair<test_key_t const, test_mapped_t>>;
+    using map_t = vault::unordered_flat_multimap<
         test_key_t, 
         test_mapped_t, 
         boost::hash<test_key_t>, 
@@ -743,11 +814,11 @@ TEST_CASE("unordered_indirect_multimap standard allocator-aware requirements", "
 // unordered_indirect_multimap: Supplemental Lifecycles and Deep Moves
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap self-assignment", "[multimap][assignment][self]") {
+TEST_CASE("unordered_flat_multimap self-assignment", "[multimap][assignment][self]") {
     using test_key_t = int;
-    struct alignas(2) mock_mapped { int id; };
+    struct mock_mapped { int id; };
     using test_mapped_t = mock_mapped*;
-    using map_t = vault::unordered_indirect_multimap<test_key_t, test_mapped_t>;
+    using map_t = vault::unordered_flat_multimap<test_key_t, test_mapped_t>;
     
     map_t map;
     mock_mapped m1{10}, m2{20};
@@ -755,7 +826,6 @@ TEST_CASE("unordered_indirect_multimap self-assignment", "[multimap][assignment]
     map.emplace(1, &m2); // Block
     
     SECTION("Self-copy assignment is a safe no-op") {
-        auto const* orig_alloc = &map.get_allocator();
         map = map; // Ignore clang-tidy warning for test purposes
         
         REQUIRE(map.size() == 2);
@@ -770,34 +840,18 @@ TEST_CASE("unordered_indirect_multimap self-assignment", "[multimap][assignment]
     }
 }
 
-TEST_CASE("unordered_indirect_multimap unequal allocator deep moves", "[multimap][move][deep]") {
+TEST_CASE("unordered_flat_multimap unequal allocator deep moves", "[multimap][move][deep]") {
     using test_key_t = int;
-    struct alignas(2) mock_mapped { int id; };
+    struct mock_mapped { int id; };
     using test_mapped_t = mock_mapped*;
-    
-    // Using a strict allocator that forbids propagation on move assignment
-    template <typename T>
-    struct strict_map_allocator {
-        using value_type = T;
-        using propagate_on_container_move_assignment = std::false_type;
-        using is_always_equal = std::false_type;
-        
-        int id;
-        strict_map_allocator(int i = 0) noexcept : id{i} {}
-        template <typename U> strict_map_allocator(strict_map_allocator<U> const& o) noexcept : id{o.id} {}
 
-        [[nodiscard]] auto allocate(std::size_t n) -> T* { return static_cast<T*>(::operator new(n * sizeof(T))); }
-        auto deallocate(T* p, std::size_t) noexcept -> void { ::operator delete(p); }
-        auto operator==(strict_map_allocator const& rhs) const noexcept -> bool { return id == rhs.id; }
-        auto operator!=(strict_map_allocator const& rhs) const noexcept -> bool { return id != rhs.id; }
-    };
-
-    using map_t = vault::unordered_indirect_multimap<
+    using alloc_t = strict_map_allocator<std::pair<test_key_t const, test_mapped_t>>;
+    using map_t = vault::unordered_flat_multimap<
         test_key_t, test_mapped_t, boost::hash<test_key_t>, std::equal_to<test_key_t>, 
-        strict_map_allocator<std::pair<test_key_t const, std::uintptr_t>>
+        alloc_t
     >;
 
-    strict_map_allocator<std::pair<test_key_t const, std::uintptr_t>> a1{1}, a2{2};
+    alloc_t a1{1}, a2{2};
     mock_mapped m1{10}, m2{20};
     
     SECTION("Unequal allocator move constructor forces deep move") {
@@ -836,11 +890,11 @@ TEST_CASE("unordered_indirect_multimap unequal allocator deep moves", "[multimap
 // unordered_indirect_multimap: Internal Block Shifting and Proxy Inequality
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap middle-block erasure", "[multimap][erase][internal]") {
+TEST_CASE("unordered_flat_multimap middle-block erasure", "[multimap][erase][internal]") {
     using test_key_t = int;
-    struct alignas(2) mock_mapped { int id; };
+    struct mock_mapped { int id; };
     using test_mapped_t = mock_mapped*;
-    using map_t = vault::unordered_indirect_multimap<test_key_t, test_mapped_t>;
+    using map_t = vault::unordered_flat_multimap<test_key_t, test_mapped_t>;
     
     map_t map;
     mock_mapped m1{10}, m2{20}, m3{30};
@@ -869,11 +923,11 @@ TEST_CASE("unordered_indirect_multimap middle-block erasure", "[multimap][erase]
     }
 }
 
-TEST_CASE("unordered_indirect_multimap synthesized operators", "[multimap][iterators][operators]") {
+TEST_CASE("unordered_flat_multimap synthesized operators", "[multimap][iterators][operators]") {
     using test_key_t = int;
-    struct alignas(2) mock_mapped { int id; };
+    struct mock_mapped { int id; };
     using test_mapped_t = mock_mapped*;
-    using map_t = vault::unordered_indirect_multimap<test_key_t, test_mapped_t>;
+    using map_t = vault::unordered_flat_multimap<test_key_t, test_mapped_t>;
     
     map_t map;
     mock_mapped m1{10}, m2{20};
@@ -895,8 +949,6 @@ TEST_CASE("unordered_indirect_multimap synthesized operators", "[multimap][itera
 // unordered_indirect_multimap: Constructors and Move-Only Keys
 // ============================================================================
 
-#include <memory>
-
 struct stateful_hash {
     std::size_t seed;
     explicit stateful_hash(std::size_t s = 0) : seed{s} {}
@@ -909,8 +961,8 @@ struct stateful_eq {
     auto operator()(int const& a, int const& b) const -> bool { return (a + offset) == (b + offset); }
 };
 
-TEST_CASE("unordered_indirect_multimap custom constructors", "[multimap][constructors]") {
-    using stateful_map_t = vault::unordered_indirect_multimap<
+TEST_CASE("unordered_flat_multimap custom constructors", "[multimap][constructors]") {
+    using stateful_map_t = vault::unordered_flat_multimap<
         int, test_mapped_t, stateful_hash, stateful_eq
     >;
 
@@ -930,8 +982,8 @@ TEST_CASE("unordered_indirect_multimap custom constructors", "[multimap][constru
     }
 }
 
-TEST_CASE("unordered_indirect_multimap move-only keys", "[multimap][insert][move_only]") {
-    using move_only_map_t = vault::unordered_indirect_multimap<
+TEST_CASE("unordered_flat_multimap move-only keys", "[multimap][insert][move_only]") {
+    using move_only_map_t = vault::unordered_flat_multimap<
         std::unique_ptr<int>, test_mapped_t, boost::hash<std::unique_ptr<int>>, std::equal_to<std::unique_ptr<int>>
     >;
 
@@ -962,9 +1014,6 @@ TEST_CASE("unordered_indirect_multimap move-only keys", "[multimap][insert][move
 // unordered_indirect_multimap: Heterogeneous Lookups and Sub-bucket Erasure
 // ============================================================================
 
-#include <string>
-#include <string_view>
-
 struct string_hash {
     using is_transparent = void; // Required for boost/std heterogeneous lookup
     auto operator()(std::string_view sv) const -> std::size_t { 
@@ -977,8 +1026,8 @@ struct string_eq {
     auto operator()(std::string_view a, std::string_view b) const -> bool { return a == b; }
 };
 
-TEST_CASE("unordered_indirect_multimap heterogeneous lookup", "[multimap][lookup][heterogeneous]") {
-    using het_map_t = vault::unordered_indirect_multimap<
+TEST_CASE("unordered_flat_multimap heterogeneous lookup", "[multimap][lookup][heterogeneous]") {
+    using het_map_t = vault::unordered_flat_multimap<
         std::string, test_mapped_t, string_hash, string_eq
     >;
 
@@ -1062,9 +1111,9 @@ TEST_CASE("unordered_indirect_multimap iterator concepts", "[multimap][iterators
 // unordered_indirect_multimap: Extended Allocators, Hints, and Const Iterators
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap api completion", "[multimap][api][coverage]") {
-    using alloc_t = stateful_test_allocator<std::pair<int const, std::uintptr_t>>;
-    using map_t = vault::unordered_indirect_multimap<
+TEST_CASE("unordered_flat_multimap api completion", "[multimap][api][coverage]") {
+    using alloc_t = stateful_test_allocator<std::pair<int const, test_mapped_t>>;
+    using map_t = vault::unordered_flat_multimap<
         int, test_mapped_t, boost::hash<int>, std::equal_to<int>, alloc_t
     >;
 
@@ -1121,8 +1170,8 @@ TEST_CASE("unordered_indirect_multimap api completion", "[multimap][api][coverag
 // unordered_indirect_multimap: Zero-Distance and Missing Bounds
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap empty boundaries", "[multimap][bounds][empty]") {
-    using map_t = vault::unordered_indirect_multimap<int, test_mapped_t>;
+TEST_CASE("unordered_flat_multimap empty boundaries", "[multimap][bounds][empty]") {
+    using map_t = vault::unordered_flat_multimap<int, test_mapped_t>;
     map_t map;
     auto const p1 = get_mock_ptr(1);
     map.emplace(10, p1);
@@ -1146,5 +1195,211 @@ TEST_CASE("unordered_indirect_multimap empty boundaries", "[multimap][bounds][em
         
         REQUIRE(result_it == it);
         REQUIRE(map.size() == initial_size);
+    }
+}
+
+// ============================================================================
+// unordered_flat_multimap: Generalized Non-Trivially-Destructible Mapped Types
+// ============================================================================
+
+TEST_CASE("unordered_flat_multimap generalized non-trivially-destructible mapped types", "[multimap][generalized]") {
+    using string_map_t = vault::unordered_flat_multimap<int, std::string>;
+
+    string_map_t map;
+    map.emplace(1, "alpha_long_string_to_avoid_sso_optimization");
+    map.emplace(2, "beta_long_string_to_avoid_sso_optimization");
+    map.emplace(2, "gamma_long_string_to_avoid_sso_optimization");
+    map.emplace(3, "delta_long_string_to_avoid_sso_optimization");
+
+    REQUIRE(map.size() == 4);
+    REQUIRE(map.count(1) == 1);
+    REQUIRE(map.count(2) == 2);
+    REQUIRE(map.count(3) == 1);
+
+    SECTION("Forward iteration visits all elements") {
+        std::vector<std::string> seen;
+        for (auto const& [key, value] : map) {
+            (void)key;
+            seen.push_back(value);
+        }
+        REQUIRE(seen.size() == 4);
+        REQUIRE(std::find(seen.begin(), seen.end(), "alpha_long_string_to_avoid_sso_optimization") != seen.end());
+        REQUIRE(std::find(seen.begin(), seen.end(), "beta_long_string_to_avoid_sso_optimization") != seen.end());
+        REQUIRE(std::find(seen.begin(), seen.end(), "gamma_long_string_to_avoid_sso_optimization") != seen.end());
+        REQUIRE(std::find(seen.begin(), seen.end(), "delta_long_string_to_avoid_sso_optimization") != seen.end());
+    }
+
+    SECTION("mapped_values returns contiguous spans with proper constness") {
+        auto mut_span = map.mapped_values(2);
+        REQUIRE(mut_span.size() == 2);
+        REQUIRE(mut_span[0] == "beta_long_string_to_avoid_sso_optimization");
+        REQUIRE(mut_span[1] == "gamma_long_string_to_avoid_sso_optimization");
+
+        mut_span[0] = "beta_updated_long_string_to_avoid_sso_optimization";
+        auto const& cmap = map;
+        auto const_span = cmap.mapped_values(2);
+        REQUIRE(const_span.size() == 2);
+        REQUIRE(const_span[0] == "beta_updated_long_string_to_avoid_sso_optimization");
+        REQUIRE(cmap.mapped_values(99).empty());
+    }
+
+    SECTION("Erasure by iterator and key properly updates size and destroys elements") {
+        auto it = map.find(2);
+        REQUIRE(it != map.end());
+        auto next = map.erase(it);
+        REQUIRE(map.size() == 3);
+        REQUIRE(map.count(2) == 1);
+        REQUIRE(next != map.end());
+        REQUIRE(next->first == 2);
+        REQUIRE(next->second == "gamma_long_string_to_avoid_sso_optimization");
+
+        REQUIRE(map.erase(2) == 1);
+        REQUIRE(map.size() == 2);
+        REQUIRE(map.count(2) == 0);
+    }
+
+    SECTION("Equality compares bucket permutations regardless of insertion order") {
+        string_map_t other;
+        other.emplace(3, "delta_long_string_to_avoid_sso_optimization");
+        other.emplace(2, "gamma_long_string_to_avoid_sso_optimization");
+        other.emplace(2, "beta_long_string_to_avoid_sso_optimization");
+        other.emplace(1, "alpha_long_string_to_avoid_sso_optimization");
+
+        REQUIRE(map == other);
+
+        other.emplace(1, "extra_value");
+        REQUIRE_FALSE(map == other);
+    }
+}
+
+// ============================================================================
+// unordered_flat_multimap: Behavioral Defect Regression Tests
+// ============================================================================
+
+namespace {
+
+template <typename T>
+struct pocca_only_allocator {
+    using value_type = T;
+    using propagate_on_container_copy_assignment = std::true_type;
+    using propagate_on_container_move_assignment = std::false_type;
+    using is_always_equal = std::false_type;
+
+    int id;
+    explicit pocca_only_allocator(int i = 0) noexcept : id{i} {}
+    template <typename U>
+    pocca_only_allocator(pocca_only_allocator<U> const& o) noexcept : id{o.id} {}
+
+    [[nodiscard]] auto allocate(std::size_t n) -> T* { return static_cast<T*>(::operator new(n * sizeof(T))); }
+    auto deallocate(T* p, std::size_t) noexcept -> void { ::operator delete(p); }
+    auto operator==(pocca_only_allocator const& rhs) const noexcept -> bool { return id == rhs.id; }
+    auto operator!=(pocca_only_allocator const& rhs) const noexcept -> bool { return id != rhs.id; }
+};
+
+} // namespace
+
+TEST_CASE("unordered_flat_multimap behavioral defect regressions", "[multimap][regression]") {
+    auto const p1 = get_mock_ptr(1);
+    auto const p2 = get_mock_ptr(2);
+    auto const p3 = get_mock_ptr(3);
+
+    SECTION("3-arg (hash, eq) constructor and copies preserve stateful hasher and equality") {
+        using stateful_map_t = vault::unordered_flat_multimap<
+            int, test_mapped_t, stateful_hash, stateful_eq
+        >;
+
+        stateful_map_t original(stateful_hash{42}, stateful_eq{10});
+        original.emplace(1, p1);
+        original.emplace(2, p2);
+        original.emplace(2, p3);
+
+        REQUIRE(original.hash_function().seed == 42);
+        REQUIRE(original.key_eq().offset == 10);
+
+        stateful_map_t copied(original);
+        REQUIRE(copied.hash_function().seed == 42);
+        REQUIRE(copied.key_eq().offset == 10);
+        REQUIRE(copied.find(1) != copied.end());
+        REQUIRE(copied.find(1)->second == p1);
+        REQUIRE(copied.count(2) == 2);
+
+        stateful_map_t alloc_copied(original, original.get_allocator());
+        REQUIRE(alloc_copied.hash_function().seed == 42);
+        REQUIRE(alloc_copied.key_eq().offset == 10);
+        REQUIRE(alloc_copied.find(1) != alloc_copied.end());
+        REQUIRE(alloc_copied.find(1)->second == p1);
+        REQUIRE(alloc_copied.count(2) == 2);
+
+        stateful_map_t assigned;
+        assigned = original;
+        REQUIRE(assigned.hash_function().seed == 42);
+        REQUIRE(assigned.key_eq().offset == 10);
+        REQUIRE(assigned.find(1) != assigned.end());
+        REQUIRE(assigned.find(1)->second == p1);
+        REQUIRE(assigned.count(2) == 2);
+    }
+
+    SECTION("Multiple-inheritance pointer adjustment is preserved for inline and block storage") {
+        struct Base1 { int a; };
+        struct Base2 { int b; };
+        struct Derived : Base1, Base2 {};
+
+        Derived d1{};
+        Derived d2{};
+        auto* const expected1 = static_cast<Base2*>(&d1);
+        auto* const expected2 = static_cast<Base2*>(&d2);
+        REQUIRE(reinterpret_cast<void*>(expected1) != reinterpret_cast<void*>(&d1));
+
+        vault::unordered_flat_multimap<int, Base2*> mi_map;
+        mi_map.insert(std::pair<int, Derived*>{1, &d1});
+        REQUIRE(mi_map.find(1) != mi_map.end());
+        REQUIRE(mi_map.find(1)->second == expected1);
+
+        mi_map.insert(std::pair<int, Derived*>{1, &d2});
+        auto span = mi_map.mapped_values(1);
+        REQUIRE(span.size() == 2);
+        REQUIRE(span[0] == expected1);
+        REQUIRE(span[1] == expected2);
+    }
+
+    SECTION("Mutating an inline entry via mapped_values updates the stored value") {
+        map_type map;
+        map.emplace(7, p1);
+
+        auto span = map.mapped_values(7);
+        REQUIRE(span.size() == 1);
+        REQUIRE(span[0] == p1);
+
+        span[0] = p2;
+        REQUIRE(map.find(7) != map.end());
+        REQUIRE(map.find(7)->second == p2);
+    }
+
+    SECTION("Copy assignment with unequal POCCA-only allocators propagates allocator safely") {
+        using alloc_t = pocca_only_allocator<std::pair<int const, test_mapped_t>>;
+        using pocca_map_t = vault::unordered_flat_multimap<
+            int, test_mapped_t, boost::hash<int>, std::equal_to<int>, alloc_t
+        >;
+
+        alloc_t const a1{1};
+        alloc_t const a2{2};
+
+        pocca_map_t dst(a1);
+        dst.emplace(1, p1);
+        dst.emplace(1, p2);
+
+        pocca_map_t src(a2);
+        src.emplace(2, p2);
+        src.emplace(2, p3);
+        src.emplace(3, p1);
+
+        dst = src;
+
+        REQUIRE(dst.get_allocator() == a2);
+        REQUIRE(dst.size() == 3);
+        REQUIRE(dst.count(1) == 0);
+        REQUIRE(dst.count(2) == 2);
+        REQUIRE(dst.find(3) != dst.end());
+        REQUIRE(dst.find(3)->second == p1);
     }
 }
