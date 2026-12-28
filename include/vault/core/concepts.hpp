@@ -47,4 +47,7 @@ struct is_move_iterator<std::move_iterator<Base>> : std::true_type {};
 template <typename It>
 inline constexpr bool is_move_iterator_v = is_move_iterator<std::remove_cvref_t<It>>::value;
 
+template <typename T>
+concept tagged_pointer_eligible = std::is_pointer_v<T> && (alignof(std::remove_pointer_t<T>) >= 2);
+
 } // namespace vault::concepts

@@ -1,5 +1,3 @@
-// test_unordered_indirect_multimap.cpp (Chunk 1 of 2)
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 
@@ -121,7 +119,7 @@ static auto get_mock_ptr(int index) -> test_mapped_t {
 // Initialization & Empty State Constraints
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap default initialization and bounds", "[multimap][init]") {
+TEST_CASE("unordered_flat_multimap default initialization and bounds", "[multimap][init]") {
     map_type map;
 
     SECTION("Empty state invariants") {
@@ -154,7 +152,7 @@ TEST_CASE("unordered_indirect_multimap default initialization and bounds", "[mul
 // Inline Payload (Single Value) Mechanics
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap inline insertions", "[multimap][insert][inline]") {
+TEST_CASE("unordered_flat_multimap inline insertions", "[multimap][insert][inline]") {
     map_type map;
     auto const ptr1 = get_mock_ptr(1);
     auto const ptr2 = get_mock_ptr(2);
@@ -195,7 +193,7 @@ TEST_CASE("unordered_indirect_multimap inline insertions", "[multimap][insert][i
 // Block Payload (Multi-Value) Transitions
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap block transitions", "[multimap][insert][block]") {
+TEST_CASE("unordered_flat_multimap block transitions", "[multimap][insert][block]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -230,7 +228,7 @@ TEST_CASE("unordered_indirect_multimap block transitions", "[multimap][insert][b
 // Lookup Bounds and Traversal (`find`, `equal_range`, `count`)
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap lookups", "[multimap][lookup]") {
+TEST_CASE("unordered_flat_multimap lookups", "[multimap][lookup]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -305,7 +303,7 @@ TEST_CASE("unordered_indirect_multimap lookups", "[multimap][lookup]") {
 // Proxy Iterator Core Mechanics
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap proxy iterator mechanics", "[multimap][iterators]") {
+TEST_CASE("unordered_flat_multimap proxy iterator mechanics", "[multimap][iterators]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -379,7 +377,7 @@ TEST_CASE("unordered_indirect_multimap proxy iterator mechanics", "[multimap][it
 // Global Mixed-Payload Traversal
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap global iteration", "[multimap][iterators][global]") {
+TEST_CASE("unordered_flat_multimap global iteration", "[multimap][iterators][global]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -424,13 +422,11 @@ TEST_CASE("unordered_indirect_multimap global iteration", "[multimap][iterators]
     }
 }
 
-// test_unordered_indirect_multimap.cpp (Chunk 2 of 2)
-
 // ============================================================================
 // Erasure Mechanics (By Key)
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap erase by key", "[multimap][erase][key]") {
+TEST_CASE("unordered_flat_multimap erase by key", "[multimap][erase][key]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -473,7 +469,7 @@ TEST_CASE("unordered_indirect_multimap erase by key", "[multimap][erase][key]") 
 // Erasure Mechanics (By Iterator and Sticky Vectors)
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap erase by iterator", "[multimap][erase][iterator]") {
+TEST_CASE("unordered_flat_multimap erase by iterator", "[multimap][erase][iterator]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -558,7 +554,7 @@ TEST_CASE("unordered_indirect_multimap erase by iterator", "[multimap][erase][it
 // Clear and Swap Semantics
 // ============================================================================
 
-TEST_CASE("unordered_indirect_multimap clear and swap", "[multimap][modifiers]") {
+TEST_CASE("unordered_flat_multimap clear and swap", "[multimap][modifiers]") {
     map_type map1;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -689,7 +685,7 @@ TEST_CASE("unordered_flat_multimap special member traits", "[multimap][type_trai
     static_assert(std::is_swappable_v<map_type>);
 }
 
-TEST_CASE("unordered_indirect_multimap observers", "[multimap][observers]") {
+TEST_CASE("unordered_flat_multimap observers", "[multimap][observers]") {
     map_type map;
     
     SECTION("Hash and equality functions return valid functors") {
@@ -711,7 +707,7 @@ TEST_CASE("unordered_indirect_multimap observers", "[multimap][observers]") {
     }
 }
 
-TEST_CASE("unordered_indirect_multimap global range erasure", "[multimap][erase][global]") {
+TEST_CASE("unordered_flat_multimap global range erasure", "[multimap][erase][global]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     auto const p2 = get_mock_ptr(2);
@@ -734,7 +730,7 @@ TEST_CASE("unordered_indirect_multimap global range erasure", "[multimap][erase]
     }
 }
 
-TEST_CASE("unordered_indirect_multimap cross-type iterator comparison", "[multimap][iterators][comparison]") {
+TEST_CASE("unordered_flat_multimap cross-type iterator comparison", "[multimap][iterators][comparison]") {
     map_type map;
     auto const p1 = get_mock_ptr(1);
     map.emplace(10, p1);
@@ -754,7 +750,7 @@ TEST_CASE("unordered_indirect_multimap cross-type iterator comparison", "[multim
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Allocator-Aware Container (AAC) Conformance
+// unordered_flat_multimap: Allocator-Aware Container (AAC) Conformance
 // ============================================================================
 
 namespace {
@@ -811,7 +807,7 @@ TEST_CASE("unordered_flat_multimap standard allocator-aware requirements", "[mul
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Supplemental Lifecycles and Deep Moves
+// unordered_flat_multimap: Supplemental Lifecycles and Deep Moves
 // ============================================================================
 
 TEST_CASE("unordered_flat_multimap self-assignment", "[multimap][assignment][self]") {
@@ -887,7 +883,7 @@ TEST_CASE("unordered_flat_multimap unequal allocator deep moves", "[multimap][mo
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Internal Block Shifting and Proxy Inequality
+// unordered_flat_multimap: Internal Block Shifting and Proxy Inequality
 // ============================================================================
 
 TEST_CASE("unordered_flat_multimap middle-block erasure", "[multimap][erase][internal]") {
@@ -946,7 +942,7 @@ TEST_CASE("unordered_flat_multimap synthesized operators", "[multimap][iterators
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Constructors and Move-Only Keys
+// unordered_flat_multimap: Constructors and Move-Only Keys
 // ============================================================================
 
 struct stateful_hash {
@@ -1011,7 +1007,7 @@ TEST_CASE("unordered_flat_multimap move-only keys", "[multimap][insert][move_onl
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Heterogeneous Lookups and Sub-bucket Erasure
+// unordered_flat_multimap: Heterogeneous Lookups and Sub-bucket Erasure
 // ============================================================================
 
 struct string_hash {
@@ -1053,7 +1049,7 @@ TEST_CASE("unordered_flat_multimap heterogeneous lookup", "[multimap][lookup][he
     }
 }
 
-TEST_CASE("unordered_indirect_multimap sub-bucket range erasure", "[multimap][erase][range]") {
+TEST_CASE("unordered_flat_multimap sub-bucket range erasure", "[multimap][erase][range]") {
     map_type map;
     auto const p0 = get_mock_ptr(0);
     auto const p1 = get_mock_ptr(1);
@@ -1096,7 +1092,7 @@ TEST_CASE("unordered_indirect_multimap sub-bucket range erasure", "[multimap][er
     }
 }
 
-TEST_CASE("unordered_indirect_multimap iterator concepts", "[multimap][iterators][concepts]") {
+TEST_CASE("unordered_flat_multimap iterator concepts", "[multimap][iterators][concepts]") {
     SECTION("proxy_iterator satisfies std::forward_iterator concept requirements") {
         // This validates the split iterator_category (input) and iterator_concept (forward)
         static_assert(std::forward_iterator<map_type::iterator>, "Mutable proxy must model forward_iterator");
@@ -1108,7 +1104,7 @@ TEST_CASE("unordered_indirect_multimap iterator concepts", "[multimap][iterators
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Extended Allocators, Hints, and Const Iterators
+// unordered_flat_multimap: Extended Allocators, Hints, and Const Iterators
 // ============================================================================
 
 TEST_CASE("unordered_flat_multimap api completion", "[multimap][api][coverage]") {
@@ -1167,7 +1163,7 @@ TEST_CASE("unordered_flat_multimap api completion", "[multimap][api][coverage]")
 }
 
 // ============================================================================
-// unordered_indirect_multimap: Zero-Distance and Missing Bounds
+// unordered_flat_multimap: Zero-Distance and Missing Bounds
 // ============================================================================
 
 TEST_CASE("unordered_flat_multimap empty boundaries", "[multimap][bounds][empty]") {
@@ -1401,5 +1397,172 @@ TEST_CASE("unordered_flat_multimap behavioral defect regressions", "[multimap][r
         REQUIRE(dst.count(2) == 2);
         REQUIRE(dst.find(3) != dst.end());
         REQUIRE(dst.find(3)->second == p1);
+    }
+}
+
+// ============================================================================
+// unordered_flat_multimap: C++23 QoI and New API Coverage
+// ============================================================================
+
+namespace {
+
+template <typename M>
+concept can_call_mapped_values = requires(M&& m) {
+    std::forward<M>(m).mapped_values(1);
+};
+
+} // namespace
+
+TEST_CASE("unordered_flat_multimap C++23 QoI and new APIs", "[multimap][qoi]") {
+    auto const p1 = get_mock_ptr(1);
+    auto const p2 = get_mock_ptr(2);
+    auto const p3 = get_mock_ptr(3);
+    auto const p4 = get_mock_ptr(4);
+    auto const p5 = get_mock_ptr(5);
+    auto const p6 = get_mock_ptr(6);
+    auto const p7 = get_mock_ptr(7);
+    auto const p8 = get_mock_ptr(8);
+    auto const p9 = get_mock_ptr(9);
+
+    SECTION("initializer_list constructor, assignment, and insert") {
+        map_type map{{1, p1}, {2, p2}, {2, p3}};
+        REQUIRE(map.size() == 3);
+        REQUIRE(map.count(1) == 1);
+        REQUIRE(map.count(2) == 2);
+        REQUIRE(map.bucket_count() > 0);
+
+        map.insert({{1, p4}, {3, p5}});
+        REQUIRE(map.size() == 5);
+        REQUIRE(map.count(1) == 2);
+        REQUIRE(map.count(3) == 1);
+
+        map = {{10, p6}, {10, p7}};
+        REQUIRE(map.size() == 2);
+        REQUIRE(map.count(1) == 0);
+        REQUIRE(map.count(10) == 2);
+    }
+
+    SECTION("iterator-range constructor and insert(first, last)") {
+        std::vector<map_type::value_type> const src{{1, p1}, {2, p2}, {2, p3}};
+        map_type map(src.begin(), src.end());
+        REQUIRE(map.size() == 3);
+        REQUIRE(map.count(1) == 1);
+        REQUIRE(map.count(2) == 2);
+
+        std::vector<map_type::value_type> const extra{{1, p4}, {3, p5}};
+        map.insert(extra.begin(), extra.end());
+        REQUIRE(map.size() == 5);
+        REQUIRE(map.count(1) == 2);
+        REQUIRE(map.count(3) == 1);
+    }
+
+    SECTION("std::from_range constructor and insert_range") {
+        std::vector<map_type::value_type> const src{{1, p1}, {2, p2}, {2, p3}};
+        map_type map(std::from_range, src);
+        REQUIRE(map.size() == 3);
+        REQUIRE(map.count(1) == 1);
+        REQUIRE(map.count(2) == 2);
+
+        std::vector<map_type::value_type> const extra{{2, p4}, {4, p5}};
+        map.insert_range(extra);
+        REQUIRE(map.size() == 5);
+        REQUIRE(map.count(2) == 3);
+        REQUIRE(map.count(4) == 1);
+    }
+
+    SECTION("non-member erase_if removes matching inline and block entries") {
+        map_type map{{1, p1}, {2, p2}, {2, p3}, {2, p4}, {3, p5}};
+
+        auto const removed = vault::erase_if(map, [&](map_type::reference kv) {
+            return kv.second == p1 || kv.second == p3 || kv.second == p4;
+        });
+
+        REQUIRE(removed == 3);
+        REQUIRE(map.size() == 2);
+        REQUIRE(map.count(1) == 0);
+        REQUIRE(map.count(2) == 1);
+        REQUIRE(map.find(2)->second == p2);
+        REQUIRE(map.count(3) == 1);
+        REQUIRE(map.find(3)->second == p5);
+    }
+
+    SECTION("cross-bucket range erase handles partial tail and partial head") {
+        map_type map{
+            {1, p1}, {1, p2}, {1, p3},
+            {2, p4}, {2, p5}, {2, p6},
+            {3, p7}, {3, p8}, {3, p9}
+        };
+
+        auto it = map.begin();
+        auto const key0 = it->first;
+        std::advance(it, 3);
+        auto const key1 = it->first;
+        std::advance(it, 3);
+        auto const key2 = it->first;
+        std::advance(it, 2);
+        auto const tail_val = it->second;
+
+        auto first = map.begin();
+        std::advance(first, 1); // bucket 0, index 1
+        auto last = map.begin();
+        std::advance(last, 8);  // bucket 2, index 2
+
+        auto next = map.erase(first, last);
+        REQUIRE(map.size() == 2);
+        REQUIRE(map.count(key0) == 1);
+        REQUIRE(map.count(key1) == 0);
+        REQUIRE(map.count(key2) == 1);
+        REQUIRE(next != map.end());
+        REQUIRE(next->first == key2);
+        REQUIRE(next->second == tail_val);
+    }
+
+    SECTION("cross-bucket range erase handles full leading bucket and partial head") {
+        map_type map{
+            {1, p1}, {1, p2}, {1, p3},
+            {2, p4}, {2, p5}, {2, p6},
+            {3, p7}, {3, p8}, {3, p9}
+        };
+
+        auto it = map.begin();
+        auto const key0 = it->first;
+        std::advance(it, 3);
+        auto const key1 = it->first;
+        ++it;
+        auto const head_next_val = it->second;
+        std::advance(it, 2);
+        auto const key2 = it->first;
+
+        auto first = map.begin(); // bucket 0, index 0
+        auto last = map.begin();
+        std::advance(last, 4);    // bucket 1, index 1
+
+        auto next = map.erase(first, last);
+        REQUIRE(map.size() == 5);
+        REQUIRE(map.count(key0) == 0);
+        REQUIRE(map.count(key1) == 2);
+        REQUIRE(map.count(key2) == 3);
+        REQUIRE(next != map.end());
+        REQUIRE(next->first == key1);
+        REQUIRE(next->second == head_next_val);
+    }
+
+    SECTION("mapped_values supports mutable/const lvalues and rejects rvalues") {
+        static_assert(can_call_mapped_values<map_type&>);
+        static_assert(can_call_mapped_values<map_type const&>);
+        static_assert(!can_call_mapped_values<map_type>);
+        static_assert(!can_call_mapped_values<map_type&&>);
+        static_assert(!can_call_mapped_values<map_type const>);
+        static_assert(!can_call_mapped_values<map_type const&&>);
+
+        map_type map{{1, p1}, {1, p2}};
+        auto mut_span = map.mapped_values(1);
+        static_assert(std::is_same_v<decltype(mut_span), std::span<test_mapped_t>>);
+        REQUIRE(mut_span.size() == 2);
+
+        auto const& cmap = map;
+        auto const_span = cmap.mapped_values(1);
+        static_assert(std::is_same_v<decltype(const_span), std::span<test_mapped_t const>>);
+        REQUIRE(const_span.size() == 2);
     }
 }
