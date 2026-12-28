@@ -242,6 +242,7 @@ TEST_CASE("fam_vector copy and move constructors", "[fam_vector][rule_of_five][c
 
     SECTION("Copy construct from populated") {
         auto original = vec_t(3, lifecycle_tracker{5}, a1);
+        lifecycle_tracker::total_copied = 0;
         auto copied = vec_t{original};
         
         REQUIRE(copied.size() == 3);
@@ -271,6 +272,7 @@ TEST_CASE("fam_vector copy and move constructors", "[fam_vector][rule_of_five][c
 
     SECTION("Move construct from populated") {
         auto original = vec_t(4, lifecycle_tracker{9}, a1);
+        lifecycle_tracker::total_copied = 0;
         auto const* orig_ptr = original.data();
         
         auto moved = vec_t{std::move(original)};
@@ -935,11 +937,14 @@ TEST_CASE("fam_vector assign with strict input iterators", "[fam_vector][assign]
 
 namespace {
     // AAC Mock Allocator to verify std::uses_allocator routing
+    struct aac_tracker_allocator_base {
+        static inline int allocations_performed = 0;
+    };
+
     template <typename T>
-    struct aac_tracker_allocator {
+    struct aac_tracker_allocator : aac_tracker_allocator_base {
         using value_type = T;
         
-        static inline int allocations_performed = 0;
         int id;
 
         aac_tracker_allocator(int i = 0) noexcept : id{i} {}
