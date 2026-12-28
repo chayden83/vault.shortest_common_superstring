@@ -161,7 +161,7 @@ TEST_CASE("fam_vector zero-state initialization", "[fam_vector][init][zero_bound
         REQUIRE(vec.data() == nullptr);
         REQUIRE(lifecycle_tracker::active_instances == 1); // Only the template_val exists
     }
-    
+
     SECTION("Explicit allocator default constructor") {
         auto const alloc = stateful_allocator<int>{99};
         auto vec = fam_vector<int, stateful_allocator<int>>(alloc);
