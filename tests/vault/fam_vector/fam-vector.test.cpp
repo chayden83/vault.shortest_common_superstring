@@ -237,7 +237,7 @@ TEST_CASE("fam_vector copy and move constructors", "[fam_vector][rule_of_five][c
         REQUIRE(copied.data() == nullptr);
         // Note: stateful_allocator traits dictate select_on_container_copy_construction behavior.
         // For simplicity in the mock, it copies the allocator.
-        REQUIRE(copied.get_allocator() == a1); 
+        REQUIRE(copied.get_allocator() == a1);
     }
 
     SECTION("Copy construct from populated") {
@@ -255,7 +255,7 @@ TEST_CASE("fam_vector copy and move constructors", "[fam_vector][rule_of_five][c
     SECTION("Copy construct with explicitly injected allocator") {
         auto original = vec_t(2, lifecycle_tracker{7}, a1);
         auto copied = vec_t{original, a2}; // Force different allocator
-        
+
         REQUIRE(copied.size() == 2);
         REQUIRE(copied.get_allocator() == a2);
         REQUIRE(copied.data() != original.data());
@@ -276,7 +276,7 @@ TEST_CASE("fam_vector copy and move constructors", "[fam_vector][rule_of_five][c
         auto const* orig_ptr = original.data();
 
         auto moved = vec_t{std::move(original)};
-        
+
         REQUIRE(moved.size() == 4);
         REQUIRE(moved.data() == orig_ptr); // Pointer stolen
         REQUIRE(original.data() == nullptr);
