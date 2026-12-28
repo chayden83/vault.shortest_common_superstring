@@ -244,12 +244,12 @@ TEST_CASE("fam_vector copy and move constructors", "[fam_vector][rule_of_five][c
         auto original = vec_t(3, lifecycle_tracker{5}, a1);
         lifecycle_tracker::total_copied = 0;
         auto copied = vec_t{original};
-        
+
         REQUIRE(copied.size() == 3);
         REQUIRE(copied.capacity() == 3);
         REQUIRE(copied.data() != original.data()); // Strict deep copy
         REQUIRE(copied[0].id == 5);
-        REQUIRE(lifecycle_tracker::total_copied == 3); 
+        REQUIRE(lifecycle_tracker::total_copied == 3);
     }
 
     SECTION("Copy construct with explicitly injected allocator") {
@@ -274,7 +274,7 @@ TEST_CASE("fam_vector copy and move constructors", "[fam_vector][rule_of_five][c
         auto original = vec_t(4, lifecycle_tracker{9}, a1);
         lifecycle_tracker::total_copied = 0;
         auto const* orig_ptr = original.data();
-        
+
         auto moved = vec_t{std::move(original)};
         
         REQUIRE(moved.size() == 4);
