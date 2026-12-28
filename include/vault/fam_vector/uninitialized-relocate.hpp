@@ -1,3 +1,5 @@
+#pragma once
+
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -28,7 +30,7 @@ concept trivially_relocatable =
  */
 template <std::forward_iterator I, std::sentinel_for<I> S, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
 requires std::is_constructible_v<std::iter_value_t<O>, std::iter_reference_t<I>>
-constexpr auto uninitialized_relocate(I first, S last, O out, Alloc const& alloc = {}) -> std::ranges::in_out_result<I, O> {
+constexpr auto uninitialized_relocate(I first, S last, O out, Alloc alloc = {}) -> std::ranges::in_out_result<I, O> {
     
     using T = std::iter_value_t<O>;
     using alloc_traits = std::allocator_traits<Alloc>;

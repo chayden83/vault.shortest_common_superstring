@@ -1,3 +1,5 @@
+#pragma once
+
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -16,7 +18,7 @@ namespace vault::algorithms {
  */
 template <std::input_iterator I, std::sentinel_for<I> S, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
 requires std::is_constructible_v<std::iter_value_t<O>, std::iter_reference_t<I>>
-constexpr auto uninitialized_copy(I first, S last, O out, Alloc const& alloc = {}) -> std::ranges::out_value_result<O, std::size_t> {
+constexpr auto uninitialized_copy(I first, S last, O out, Alloc alloc = {}) -> std::ranges::out_value_result<O, std::size_t> {
     
     using T = std::iter_value_t<O>;
     using alloc_traits = std::allocator_traits<Alloc>;
