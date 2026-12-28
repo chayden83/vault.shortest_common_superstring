@@ -3,3 +3,4 @@
 
 /tests/vault/algorithm/main.cpp
 .cecli*
+.aider*
