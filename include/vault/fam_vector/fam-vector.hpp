@@ -279,34 +279,16 @@ namespace vault::containers {
       }
     }
 
-    auto default_construct_range(pointer first, size_type count) -> void {
-      if constexpr (!vault::concepts::has_custom_construct<Allocator, T>) {
-        std::uninitialized_value_construct_n(first, count);
-      } else if constexpr (noexcept(alloc_traits::construct(alloc_, first))) {
+    template<typename... Args>
+    auto uninitialized_construct_n(pointer first, size_type count, Args&&... args) -> void {
+      if constexpr (noexcept(alloc_traits::construct(alloc_, first, std::forward<Args>(args)...))) {
         for (size_type i = 0; i < count; ++i) {
-          alloc_traits::construct(alloc_, first + i);
+          alloc_traits::construct(alloc_, first + i, std::forward<Args>(args)...);
         }
       } else {
         range_guard guard{this, first, first};
         for (size_type i = 0; i < count; ++i) {
-          alloc_traits::construct(alloc_, guard.last);
-          ++guard.last;
-        }
-        guard.dismiss();
-      }
-    }
-
-    auto fill_construct_range(pointer first, size_type count, T const& value) -> void {
-      if constexpr (!vault::concepts::has_custom_construct<Allocator, T, T const&>) {
-        std::uninitialized_fill_n(first, count, value);
-      } else if constexpr (noexcept(alloc_traits::construct(alloc_, first, value))) {
-        for (size_type i = 0; i < count; ++i) {
-          alloc_traits::construct(alloc_, first + i, value);
-        }
-      } else {
-        range_guard guard{this, first, first};
-        for (size_type i = 0; i < count; ++i) {
-          alloc_traits::construct(alloc_, guard.last, value);
+          alloc_traits::construct(alloc_, guard.last, std::forward<Args>(args)...);
           ++guard.last;
         }
         guard.dismiss();
@@ -435,7 +417,7 @@ namespace vault::containers {
         return;
       }
       block_guard guard{this, allocate_block(count)};
-      default_construct_range(guard.ptr->elements(), count);
+      uninitialized_construct_n(guard.ptr->elements(), count);
       commit_block(guard.release(), count);
     }
 
@@ -445,7 +427,7 @@ namespace vault::containers {
         return;
       }
       block_guard guard{this, allocate_block(count)};
-      fill_construct_range(guard.ptr->elements(), count, value);
+      uninitialized_construct_n(guard.ptr->elements(), count, value);
       commit_block(guard.release(), count);
     }
 
@@ -655,7 +637,7 @@ namespace vault::containers {
       if (count > capacity()) {
         grow(count);
       }
-      default_construct_range(block_ptr()->elements() + current_size, count - current_size);
+      uninitialized_construct_n(block_ptr()->elements() + current_size, count - current_size);
       set_size(count);
     }
 
@@ -673,7 +655,7 @@ namespace vault::containers {
       if (count > capacity()) {
         grow_and_fill_tail(current_size, count, value);
       } else {
-        fill_construct_range(block_ptr()->elements() + current_size, count - current_size, value);
+        uninitialized_construct_n(block_ptr()->elements() + current_size, count - current_size, value);
       }
       set_size(count);
     }
@@ -1000,7 +982,7 @@ namespace vault::containers {
       auto const overwrite_count = std::min(current_size, count);
       std::fill_n(ptr, overwrite_count, value);
       if (count > current_size) {
-        fill_construct_range(ptr + current_size, count - current_size, value);
+        uninitialized_construct_n(ptr + current_size, count - current_size, value);
       } else if (count < current_size) {
         destroy_range(ptr + count, ptr + current_size);
       }
@@ -1013,11 +995,11 @@ namespace vault::containers {
       if (is_aliased(value)) {
         T val_copy(value);
         grow(count);
-        fill_construct_range(block_ptr()->elements() + current_size, count - current_size, val_copy);
+        uninitialized_construct_n(block_ptr()->elements() + current_size, count - current_size, val_copy);
         return;
       }
       grow(count);
-      fill_construct_range(block_ptr()->elements() + current_size, count - current_size, value);
+      uninitialized_construct_n(block_ptr()->elements() + current_size, count - current_size, value);
     }
 
     auto reallocate(size_type new_cap) -> void {
@@ -1101,14 +1083,14 @@ namespace vault::containers {
       auto const current_size = size();
       if (current_size + count > capacity()) {
         return insert_with_reallocation(index, count, [&](pointer slot) -> void {
-          fill_construct_range(slot, count, value);
+          uninitialized_construct_n(slot, count, value);
         });
       }
 
       auto*      ptr         = block_ptr()->elements();
       auto const elems_after = current_size - index;
       if (elems_after == 0) {
-        fill_construct_range(ptr + index, count, value);
+        uninitialized_construct_n(ptr + index, count, value);
       } else if (elems_after > count) {
         vault::algorithms::uninitialized_copy(
           std::make_move_iterator(ptr + current_size - count),
@@ -1119,7 +1101,7 @@ namespace vault::containers {
         std::move_backward(ptr + index, ptr + current_size - count, ptr + current_size);
         std::fill_n(ptr + index, count, value);
       } else {
-        fill_construct_range(ptr + current_size, count - elems_after, value);
+        uninitialized_construct_n(ptr + current_size, count - elems_after, value);
         vault::algorithms::uninitialized_copy(
           std::make_move_iterator(ptr + index), std::make_move_iterator(ptr + current_size), ptr + index + count, alloc_
         );
