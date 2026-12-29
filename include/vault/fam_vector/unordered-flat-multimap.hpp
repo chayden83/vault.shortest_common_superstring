@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boost/unordered/unordered_flat_map.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cassert>
@@ -17,8 +15,11 @@
 #include <type_traits>
 #include <utility>
 
+#include <boost/unordered/unordered_flat_map.hpp>
+
 #include <vault/core/attributes.hpp>
 #include <vault/core/concepts.hpp>
+
 #include <vault/fam_vector/fam-vector.hpp>
 
 namespace vault {
