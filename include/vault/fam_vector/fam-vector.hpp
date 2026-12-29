@@ -280,15 +280,15 @@ namespace vault::containers {
     }
 
     template<typename... Args>
-    auto uninitialized_construct_n(pointer first, size_type count, Args&&... args) -> void {
-      if constexpr (noexcept(alloc_traits::construct(alloc_, first, std::forward<Args>(args)...))) {
+    auto uninitialized_construct_n(pointer first, size_type count, Args const &... args) -> void {
+      if constexpr (noexcept(alloc_traits::construct(alloc_, first, args...))) {
         for (size_type i = 0; i < count; ++i) {
-          alloc_traits::construct(alloc_, first + i, std::forward<Args>(args)...);
+          alloc_traits::construct(alloc_, first + i, args...);
         }
       } else {
         range_guard guard{this, first, first};
         for (size_type i = 0; i < count; ++i) {
-          alloc_traits::construct(alloc_, guard.last, std::forward<Args>(args)...);
+          alloc_traits::construct(alloc_, guard.last, args...);
           ++guard.last;
         }
         guard.dismiss();
