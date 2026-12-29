@@ -20,13 +20,15 @@
 
 struct valid_mapped_target { int id; };
 struct alignas(1) invalid_mapped_target { char data; };
+struct incomplete_mapped_target;
 
-static_assert(vault::concepts::tagged_pointer_eligible<valid_mapped_target*>);
-static_assert(!vault::concepts::tagged_pointer_eligible<invalid_mapped_target*>);
-static_assert(!vault::concepts::tagged_pointer_eligible<int>);
-static_assert(!vault::concepts::tagged_pointer_eligible<std::uintptr_t>);
-static_assert(!vault::concepts::tagged_pointer_eligible<void*>);
-static_assert(!vault::concepts::tagged_pointer_eligible<void(*)()>);
+static_assert(vault::detail::tagged_pointer_eligible<valid_mapped_target*>);
+static_assert(!vault::detail::tagged_pointer_eligible<invalid_mapped_target*>);
+static_assert(!vault::detail::tagged_pointer_eligible<incomplete_mapped_target*>);
+static_assert(!vault::detail::tagged_pointer_eligible<int>);
+static_assert(!vault::detail::tagged_pointer_eligible<std::uintptr_t>);
+static_assert(!vault::detail::tagged_pointer_eligible<void*>);
+static_assert(!vault::detail::tagged_pointer_eligible<void(*)()>);
 
 namespace {
 

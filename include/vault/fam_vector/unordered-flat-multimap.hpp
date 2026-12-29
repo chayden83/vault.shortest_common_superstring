@@ -23,6 +23,34 @@
 
 namespace vault {
 
+namespace detail {
+
+/**
+ * @brief Checks whether `T` can be stored inline in an 8-byte bucket slot using LSB pointer tagging.
+ *
+ * Each condition is required to make the tag-bit scheme well-formed and unambiguous:
+ * - `std::is_pointer_v<T>`: LSB tagging steals bit 0 of a raw pointer stored directly in the
+ *   8-byte bucket slot (`0` = inline `Mapped`, `1` = `fam_block*`).
+ * - `std::is_object_v<std::remove_pointer_t<T>>`: excludes `void*` and function pointers, for
+ *   which `alignof` is ill-formed in standard C++ (and function pointers carry no object
+ *   alignment guarantee).
+ * - `requires { sizeof(std::remove_pointer_t<T>); }`: excludes pointers to incomplete object
+ *   types so `alignof` is only evaluated on complete types, allowing incomplete pointers to
+ *   cleanly evaluate to `false` instead of causing a hard compile error.
+ * - `alignof(std::remove_pointer_t<T>) >= 2`: guarantees every validly aligned `T*` address is
+ *   even (bit 0 is always `0`), preventing inline values from colliding with the `LSB == 1`
+ *   `fam_block*` discriminator tag (1-byte-aligned pointees such as `char*` can have odd
+ *   addresses).
+ */
+template <typename T>
+concept tagged_pointer_eligible =
+    std::is_pointer_v<T> &&
+    std::is_object_v<std::remove_pointer_t<T>> &&
+    requires { sizeof(std::remove_pointer_t<T>); } &&
+    (alignof(std::remove_pointer_t<T>) >= 2);
+
+} // namespace detail
+
 /**
  * # vault::unordered_flat_multimap
  *
@@ -31,9 +59,9 @@ namespace vault {
  * Elements are systematically stored in contiguous `fam_vector` memory handles, guaranteeing
  * extreme density (an 8-byte slot per hash bucket) regardless of the payload type. For solitary
  * values, the map silently upgrades to zero-allocation 8-byte inline storage when `Mapped`
- * satisfies `tagged_pointer_eligible` (aligned pointers with `alignof(T) >= 2`) or is a
- * trivially-copyable, default-constructible non-pointer type with `sizeof(Mapped) <= 4` and
- * `alignof(Mapped) <= 4` on 64-bit platforms.
+ * satisfies `vault::detail::tagged_pointer_eligible` (aligned pointers with `alignof(T) >= 2`)
+ * or is a trivially-copyable, default-constructible non-pointer type with `sizeof(Mapped) <= 4`
+ * and `alignof(Mapped) <= 4` on 64-bit platforms.
  *
  * @note `proxy_iterator` models C++20 `std::forward_iterator` while exposing C++17
  *       `std::input_iterator_tag` due to proxy reference semantics. Prefer `mapped_values(key)`
@@ -58,7 +86,7 @@ template <
 >
 class VAULT_GSL_OWNER unordered_flat_multimap {
 private:
-    static constexpr bool is_lsb_eligible = vault::concepts::tagged_pointer_eligible<Mapped>;
+    static constexpr bool is_lsb_eligible = vault::detail::tagged_pointer_eligible<Mapped>;
     static constexpr bool is_inline_value_eligible =
         (sizeof(std::uintptr_t) == 8) &&
         (std::endian::native == std::endian::little || std::endian::native == std::endian::big) &&
