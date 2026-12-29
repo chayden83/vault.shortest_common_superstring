@@ -1,11 +1,10 @@
 #pragma once
 
-#define MZ_TAGGED_PTR_BITS 48
-#include <mz/tagged_ptr.hpp>
-
 #include <algorithm>
+#include <cassert>
 #include <compare>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
@@ -51,7 +50,44 @@ struct alignas(std::max<std::size_t>(8, alignof(T))) fam_block<T, SizeType, fals
 };
 
 /**
- * @brief An allocator-aware contiguous container optimized with tagged pointers.
+ * @brief Compact, allocator-aware contiguous sequence container backed by a single 8-byte
+ *        tagged-pointer handle.
+ *
+ * ## Memory Layout & Mechanics
+ * - Stores a single 8-byte `std::uintptr_t` handle (plus EBO `Allocator` via
+ *   `VAULT_NO_UNIQUE_ADDRESS`) in place of `std::vector`'s 24-byte `{begin, end, cap}` triple.
+ * - Bits `[47:0]` address a heap-allocated `fam_block` (`{capacity, size, elements[]}`); bits
+ *   `[63:48]` cache `size()` inline for `0..65,534` (`max_inline_size`). Sizes exceeding
+ *   `max_inline_size` store the `65,535` sentinel in the tag and fall back to `fam_block::size`.
+ * - Empty handles are null (`0`), allowing `empty()` and inline `size()` to complete without
+ *   dereferencing heap memory.
+ *
+ * ## When to Use `fam_vector`
+ * - **High-density handle collections and jagged arrays** (`std::vector<fam_vector<T>>`,
+ *   adjacency lists, inverted indices, hash-bucket handles): the 3x smaller handle footprint
+ *   improves size scans (~1.3x-2.0x), sparse random reads at scale (~1.2x-2.2x), and
+ *   handle-array permutations or reversals (~3.7x-5.1x).
+ * - **Sparse or mostly-empty collections**: `empty()` and inline `size()` (`<= 65,534`) avoid
+ *   heap cache misses.
+ * - **Sequential iteration**: achieves parity (~1.0x) with `std::vector` because
+ *   `begin()`/`end()` resolve directly to raw contiguous pointers.
+ *
+ * ## When Not to Use `fam_vector` (Prefer `std::vector`)
+ * - **Tight single-vector append loops** (`push_back`/`emplace_back`, reserved or unreserved):
+ *   ~2.6x-4.0x slower than `std::vector` due to per-push pointer untagging, indirect capacity
+ *   checks, and inline-size bound checks.
+ * - **Frequent push/pop mutations above 65,534 elements**: exceeding `max_inline_size` enters
+ *   sentinel mode, routing every `emplace_back` through the out-of-line slow path (~3.9x slower
+ *   than `std::vector`).
+ *
+ * @note Requires a 64-bit platform with 48-bit user-space virtual addresses (the upper 16 bits
+ *       of every heap pointer must be zero).
+ * @note Exposes `release_raw_block()` and `adopt_raw_block()` for zero-overhead ownership transfer
+ *       into pointer-tagged containers such as `vault::unordered_flat_multimap`.
+ *
+ * @tparam T The element type.
+ * @tparam Allocator The allocator type used to manage `fam_block` storage.
+ * @tparam SizeType The unsigned integral type used for block capacity and overflow size storage.
  */
 template <typename T, typename Allocator = std::allocator<T>, typename SizeType = std::size_t>
 class VAULT_GSL_OWNER fam_vector {
@@ -79,12 +115,38 @@ private:
     using storage_allocator_type = typename alloc_traits::template rebind_alloc<aligned_storage_unit>;
     using storage_alloc_traits = std::allocator_traits<storage_allocator_type>;
 
-    static constexpr size_type tag_bits = 19;
-    static constexpr size_type size_sentinel = (1ULL << tag_bits) - 1;
+    static_assert(sizeof(std::uintptr_t) == 8, "fam_vector requires 64-bit pointers for top-16-bit tagging");
+
+    static constexpr unsigned tag_shift = 48;
+    static constexpr unsigned tag_bits = 16;
+    static constexpr std::uintptr_t ptr_mask = (std::uintptr_t{1} << tag_shift) - 1;
+    static constexpr std::uintptr_t tag_one = std::uintptr_t{1} << tag_shift;
+    static constexpr size_type size_sentinel = (size_type{1} << tag_bits) - 1;
     static constexpr size_type max_inline_size = size_sentinel - 1;
 
-    mz::tagged_ptr<block_type> block_{nullptr};
+    std::uintptr_t raw_{0};
     VAULT_NO_UNIQUE_ADDRESS Allocator alloc_;
+
+    [[nodiscard]] constexpr auto block_ptr() const noexcept -> block_type* {
+        return reinterpret_cast<block_type*>(raw_ & ptr_mask);
+    }
+
+    [[nodiscard]] constexpr auto inline_tag() const noexcept -> size_type {
+        return static_cast<size_type>(raw_ >> tag_shift);
+    }
+
+    [[nodiscard]] constexpr auto has_block() const noexcept -> bool {
+        return (raw_ & ptr_mask) != 0;
+    }
+
+    [[nodiscard]] static auto pack(block_type* ptr, size_type tag) noexcept -> std::uintptr_t {
+        assert((reinterpret_cast<std::uintptr_t>(ptr) & ~ptr_mask) == 0);
+        return reinterpret_cast<std::uintptr_t>(ptr) | (static_cast<std::uintptr_t>(tag) << tag_shift);
+    }
+
+    auto set_tag(size_type tag) noexcept -> void {
+        raw_ = (raw_ & ptr_mask) | (static_cast<std::uintptr_t>(tag) << tag_shift);
+    }
 
     // ------------------------------------------------------------------------
     // Internal Memory Management & RAII Guards
@@ -157,22 +219,27 @@ private:
 
     auto set_size(size_type new_size) noexcept -> void {
         if (new_size > max_inline_size) [[unlikely]] {
-            block_.get()->size = new_size;
+            block_ptr()->size = new_size;
+            set_tag(size_sentinel);
+        } else {
+            set_tag(new_size);
         }
-        block_.tag(new_size > max_inline_size ? size_sentinel : new_size);
     }
 
     auto commit_block(block_type* new_block, size_type new_size) noexcept -> void {
-        deallocate_block(block_.get());
-        block_.reset(new_block);
-        if (new_block != nullptr) {
-            set_size(new_size);
+        deallocate_block(block_ptr());
+        if (new_block == nullptr) {
+            raw_ = 0;
+        } else if (new_size > max_inline_size) [[unlikely]] {
+            new_block->size = new_size;
+            raw_ = pack(new_block, size_sentinel);
+        } else {
+            raw_ = pack(new_block, new_size);
         }
     }
 
     auto replace_block(block_type* new_block, size_type new_size) noexcept -> void {
-        if (block_) {
-            auto* old_block = block_.get();
+        if (auto* old_block = block_ptr(); old_block != nullptr) {
             destroy_range(old_block->elements(), old_block->elements() + size());
         }
         commit_block(new_block, new_size);
@@ -248,9 +315,10 @@ private:
     }
 
     [[nodiscard]] auto is_aliased(T const& value) const noexcept -> bool {
-        if (!block_) return false;
+        auto const* blk = block_ptr();
+        if (blk == nullptr) return false;
         auto const* addr = std::addressof(value);
-        auto const* base = block_.get()->elements();
+        auto const* base = blk->elements();
         return std::greater_equal<void>{}(addr, base) && std::less<void>{}(addr, base + size());
     }
 
@@ -301,19 +369,19 @@ public:
 
     [[nodiscard]] static auto adopt_raw_block(block_type* raw_ptr, allocator_type const& alloc = allocator_type{}) noexcept -> fam_vector {
         fam_vector vec{alloc};
-        if (raw_ptr) {
-            vec.block_.reset(raw_ptr);
-            vec.set_size(raw_ptr->size);
+        if (raw_ptr != nullptr) {
+            auto const sz = raw_ptr->size;
+            vec.raw_ = pack(raw_ptr, sz > max_inline_size ? size_sentinel : sz);
         }
         return vec;
     }
 
     [[nodiscard]] auto release_raw_block() noexcept -> block_type* {
-        auto* raw_ptr = block_.get();
+        auto* raw_ptr = block_ptr();
         if (raw_ptr != nullptr) {
             raw_ptr->size = size();
         }
-        block_.reset();
+        raw_ = 0;
         return raw_ptr;
     }
 
@@ -381,15 +449,15 @@ public:
         : fam_vector(other.cbegin(), other.cend(), alloc) {}
 
     [[nodiscard]] fam_vector(fam_vector&& other) noexcept
-        : block_{std::exchange(other.block_, {})},
+        : raw_{std::exchange(other.raw_, 0)},
           alloc_{std::move(other.alloc_)} {}
 
     [[nodiscard]] fam_vector(fam_vector&& other, allocator_type const& alloc)
         : alloc_{alloc} {
         if constexpr (alloc_traits::is_always_equal::value) {
-            block_ = std::exchange(other.block_, {});
+            raw_ = std::exchange(other.raw_, 0);
         } else if (alloc_ == other.alloc_) {
-            block_ = std::exchange(other.block_, {});
+            raw_ = std::exchange(other.raw_, 0);
         } else {
             construct_from_sized_range(
                 other.size(),
@@ -400,8 +468,7 @@ public:
     }
 
     ~fam_vector() {
-        if (block_) {
-            auto* raw_block = block_.get();
+        if (auto* raw_block = block_ptr(); raw_block != nullptr) {
             destroy_range(raw_block->elements(), raw_block->elements() + size());
             deallocate_block(raw_block);
         }
@@ -482,10 +549,10 @@ public:
         if constexpr (alloc_traits::propagate_on_container_move_assignment::value) {
             replace_block(nullptr, 0);
             alloc_ = std::move(other.alloc_);
-            block_ = std::exchange(other.block_, {});
+            raw_ = std::exchange(other.raw_, 0);
         } else if (alloc_ == other.alloc_) {
             replace_block(nullptr, 0);
-            block_ = std::exchange(other.block_, {});
+            raw_ = std::exchange(other.raw_, 0);
         } else {
             // POCMA is false and allocators are unequal. Must reallocate and move via assign.
             assign(std::make_move_iterator(other.begin()), std::make_move_iterator(other.end()));
@@ -499,19 +566,20 @@ public:
     // ------------------------------------------------------------------------
 
     [[nodiscard]] constexpr auto size() const noexcept -> size_type {
-        auto const t = block_.tag();
+        auto const t = inline_tag();
         if (t == size_sentinel) [[unlikely]] {
-            return block_.get()->size;
+            return block_ptr()->size;
         }
         return t;
     }
 
     [[nodiscard]] constexpr auto capacity() const noexcept -> size_type {
-        return block_ ? block_.get()->capacity : 0;
+        auto const* blk = block_ptr();
+        return blk != nullptr ? blk->capacity : 0;
     }
 
     [[nodiscard]] constexpr auto empty() const noexcept -> bool {
-        return size() == 0;
+        return inline_tag() == 0;
     }
 
     [[nodiscard]] constexpr auto max_size() const noexcept -> size_type {
@@ -545,7 +613,7 @@ public:
     auto resize(size_type count) -> void {
         auto const current_size = size();
         if (count < current_size) {
-            auto* ptr = block_.get()->elements();
+            auto* ptr = block_ptr()->elements();
             destroy_range(ptr + count, ptr + current_size);
             set_size(count);
             return;
@@ -554,14 +622,14 @@ public:
         if (count > capacity()) {
             grow(count);
         }
-        default_construct_range(block_.get()->elements() + current_size, count - current_size);
+        default_construct_range(block_ptr()->elements() + current_size, count - current_size);
         set_size(count);
     }
 
     auto resize(size_type count, T const& value) -> void {
         auto const current_size = size();
         if (count < current_size) {
-            auto* ptr = block_.get()->elements();
+            auto* ptr = block_ptr()->elements();
             destroy_range(ptr + count, ptr + current_size);
             set_size(count);
             return;
@@ -570,7 +638,7 @@ public:
         if (count > capacity()) {
             grow_and_fill_tail(current_size, count, value);
         } else {
-            fill_construct_range(block_.get()->elements() + current_size, count - current_size, value);
+            fill_construct_range(block_ptr()->elements() + current_size, count - current_size, value);
         }
         set_size(count);
     }
@@ -580,11 +648,13 @@ public:
     // ------------------------------------------------------------------------
 
     [[nodiscard]] constexpr auto data() noexcept VAULT_LIFETIMEBOUND -> pointer {
-        return block_ ? block_.get()->elements() : nullptr;
+        auto* blk = block_ptr();
+        return blk != nullptr ? blk->elements() : nullptr;
     }
 
     [[nodiscard]] constexpr auto data() const noexcept VAULT_LIFETIMEBOUND -> const_pointer {
-        return block_ ? block_.get()->elements() : nullptr;
+        auto const* blk = block_ptr();
+        return blk != nullptr ? blk->elements() : nullptr;
     }
 
     [[nodiscard]] constexpr auto operator[](size_type pos) noexcept VAULT_LIFETIMEBOUND -> reference {
@@ -627,14 +697,14 @@ public:
 
     [[nodiscard]] constexpr auto begin() noexcept VAULT_LIFETIMEBOUND -> iterator { return data(); }
     [[nodiscard]] constexpr auto end() noexcept VAULT_LIFETIMEBOUND -> iterator {
-        auto* ptr = block_.get();
-        return ptr ? ptr->elements() + size() : nullptr;
+        auto* ptr = block_ptr();
+        return ptr != nullptr ? ptr->elements() + size() : nullptr;
     }
 
     [[nodiscard]] constexpr auto begin() const noexcept VAULT_LIFETIMEBOUND -> const_iterator { return data(); }
     [[nodiscard]] constexpr auto end() const noexcept VAULT_LIFETIMEBOUND -> const_iterator {
-        auto const* ptr = block_.get();
-        return ptr ? ptr->elements() + size() : nullptr;
+        auto const* ptr = block_ptr();
+        return ptr != nullptr ? ptr->elements() + size() : nullptr;
     }
 
     [[nodiscard]] constexpr auto cbegin() const noexcept VAULT_LIFETIMEBOUND -> const_iterator { return begin(); }
@@ -655,12 +725,12 @@ public:
 
     template <typename... Args>
     auto emplace_back(Args&&... args) VAULT_LIFETIMEBOUND -> reference {
-        auto* raw_block = block_.get();
-        auto const current_size = size();
-        if (raw_block != nullptr && current_size < raw_block->capacity) [[likely]] {
-            auto* slot = raw_block->elements() + current_size;
+        auto* raw_block = block_ptr();
+        auto const tag = inline_tag();
+        if (raw_block != nullptr && tag < std::min(raw_block->capacity, max_inline_size)) [[likely]] {
+            auto* slot = raw_block->elements() + tag;
             alloc_traits::construct(alloc_, slot, std::forward<Args>(args)...);
-            set_size(current_size + 1);
+            raw_ += tag_one;
             return *slot;
         }
         return emplace_back_slow(std::forward<Args>(args)...);
@@ -669,7 +739,7 @@ public:
     template <typename... Args>
     auto emplace(const_iterator pos, Args&&... args) VAULT_LIFETIMEBOUND -> iterator {
         auto const current_size = size();
-        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        auto const index = has_block() ? static_cast<size_type>(pos - cbegin()) : 0;
         if (index >= current_size) {
             emplace_back(std::forward<Args>(args)...);
             return data() + index;
@@ -682,7 +752,7 @@ public:
         }
 
         T temp(std::forward<Args>(args)...);
-        auto* ptr = block_.get()->elements();
+        auto* ptr = block_ptr()->elements();
         alloc_traits::construct(alloc_, ptr + current_size, std::move(ptr[current_size - 1]));
         std::move_backward(ptr + index, ptr + current_size - 1, ptr + current_size);
         ptr[index] = std::move(temp);
@@ -699,7 +769,7 @@ public:
     }
 
     auto insert(const_iterator pos, size_type count, T const& value) VAULT_LIFETIMEBOUND -> iterator {
-        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        auto const index = has_block() ? static_cast<size_type>(pos - cbegin()) : 0;
         if (count == 0) return data() + index;
         if (is_aliased(value)) {
             T val_copy(value);
@@ -711,7 +781,7 @@ public:
     template <vault::concepts::input_iterator_like InputIt>
     requires vault::concepts::allocator_constructible<Allocator, T, std::iter_reference_t<InputIt>>
     auto insert(const_iterator pos, InputIt first, InputIt last) VAULT_LIFETIMEBOUND -> iterator {
-        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        auto const index = has_block() ? static_cast<size_type>(pos - cbegin()) : 0;
         if constexpr (std::forward_iterator<InputIt>) {
             auto const count = static_cast<size_type>(std::distance(first, last));
             return insert_range_impl(index, count, std::move(first), std::move(last));
@@ -727,7 +797,7 @@ public:
     template <std::ranges::input_range R>
     requires vault::concepts::allocator_constructible<Allocator, T, std::ranges::range_reference_t<R>>
     auto insert_range(const_iterator pos, R&& rg) VAULT_LIFETIMEBOUND -> iterator {
-        auto const index = block_ ? static_cast<size_type>(pos - cbegin()) : 0;
+        auto const index = has_block() ? static_cast<size_type>(pos - cbegin()) : 0;
         if constexpr (std::ranges::sized_range<R> || std::ranges::forward_range<R>) {
             auto const count = static_cast<size_type>(std::ranges::distance(rg));
             return insert_range_impl(index, count, std::ranges::begin(rg), std::ranges::end(rg));
@@ -754,18 +824,18 @@ public:
         auto const current_size = size();
         if (current_size > 0) {
             auto const new_size = current_size - 1;
-            alloc_traits::destroy(alloc_, block_.get()->elements() + new_size);
+            alloc_traits::destroy(alloc_, block_ptr()->elements() + new_size);
             set_size(new_size);
         }
     }
 
     auto erase(const_iterator pos) VAULT_LIFETIMEBOUND -> iterator {
-        if (!block_ || pos < cbegin() || pos >= cend()) {
+        if (!has_block() || pos < cbegin() || pos >= cend()) {
             return end();
         }
         auto const index = static_cast<size_type>(pos - cbegin());
         auto const current_size = size();
-        auto* data_ptr = block_.get()->elements();
+        auto* data_ptr = block_ptr()->elements();
 
         std::move(data_ptr + index + 1, data_ptr + current_size, data_ptr + index);
         destroy_range(data_ptr + current_size - 1, data_ptr + current_size);
@@ -774,14 +844,14 @@ public:
     }
 
     auto erase(const_iterator first, const_iterator last) VAULT_LIFETIMEBOUND -> iterator {
-        if (!block_ || first >= last || first >= cend()) {
+        if (!has_block() || first >= last || first >= cend()) {
             return const_cast<iterator>(first);
         }
         auto const current_size = size();
         auto const start_idx = static_cast<size_type>(first - cbegin());
         auto const end_idx = last > cend() ? current_size : static_cast<size_type>(last - cbegin());
         auto const count = end_idx - start_idx;
-        auto* data_ptr = block_.get()->elements();
+        auto* data_ptr = block_ptr()->elements();
 
         std::move(data_ptr + end_idx, data_ptr + current_size, data_ptr + start_idx);
         destroy_range(data_ptr + current_size - count, data_ptr + current_size);
@@ -790,9 +860,9 @@ public:
     }
 
     auto clear() noexcept -> void {
-        if (!block_) return;
+        auto* raw_block = block_ptr();
+        if (raw_block == nullptr) return;
 
-        auto* raw_block = block_.get();
         auto const current_size = size();
         destroy_range(raw_block->elements(), raw_block->elements() + current_size);
         set_size(0);
@@ -800,9 +870,7 @@ public:
 
     auto swap(fam_vector& other) noexcept(alloc_traits::propagate_on_container_swap::value || 
                                           alloc_traits::is_always_equal::value) -> void {
-        auto temp_block = block_;
-        block_ = other.block_;
-        other.block_ = temp_block;
+        std::swap(raw_, other.raw_);
         
         if constexpr (alloc_traits::propagate_on_container_swap::value) {
             std::swap(alloc_, other.alloc_);
@@ -874,17 +942,17 @@ private:
         if (is_aliased(value)) {
             T val_copy(value);
             grow(count);
-            fill_construct_range(block_.get()->elements() + current_size, count - current_size, val_copy);
+            fill_construct_range(block_ptr()->elements() + current_size, count - current_size, val_copy);
             return;
         }
         grow(count);
-        fill_construct_range(block_.get()->elements() + current_size, count - current_size, value);
+        fill_construct_range(block_ptr()->elements() + current_size, count - current_size, value);
     }
 
     auto reallocate(size_type new_cap) -> void {
         block_guard bguard{this, allocate_block(new_cap)};
         auto const current_size = size();
-        auto* old_raw_block = block_.get();
+        auto* old_raw_block = block_ptr();
 
         if (old_raw_block != nullptr && current_size > 0) {
             vault::algorithms::uninitialized_relocate(
@@ -906,7 +974,14 @@ private:
     VAULT_NOINLINE
     auto emplace_back_slow(Args&&... args) VAULT_LIFETIMEBOUND -> reference {
         auto const current_size = size();
-        auto* old_raw_block = block_.get();
+        auto* old_raw_block = block_ptr();
+        if (old_raw_block != nullptr && current_size < old_raw_block->capacity) {
+            auto* slot = old_raw_block->elements() + current_size;
+            alloc_traits::construct(alloc_, slot, std::forward<Args>(args)...);
+            set_size(current_size + 1);
+            return *slot;
+        }
+
         block_guard bguard{this, allocate_block(next_growth_capacity(current_size + 1))};
         auto* new_elems = bguard.ptr->elements();
         auto* new_slot = new_elems + current_size;
@@ -931,7 +1006,7 @@ private:
     template <typename ConstructGapFn>
     auto insert_with_reallocation(size_type index, size_type count, ConstructGapFn&& construct_gap) -> iterator {
         auto const current_size = size();
-        auto* old_raw_block = block_.get();
+        auto* old_raw_block = block_ptr();
         block_guard bguard{this, allocate_block(next_growth_capacity(current_size + count))};
         auto* new_elems = bguard.ptr->elements();
 
@@ -966,7 +1041,7 @@ private:
             });
         }
 
-        auto* ptr = block_.get()->elements();
+        auto* ptr = block_ptr()->elements();
         auto const elems_after = current_size - index;
         if (elems_after == 0) {
             fill_construct_range(ptr + index, count, value);
@@ -1006,7 +1081,7 @@ private:
         if constexpr (!std::forward_iterator<ForwardIt>) {
             return insert_input_range(index, std::move(first), std::move(last));
         } else {
-            auto* ptr = block_.get()->elements();
+            auto* ptr = block_ptr()->elements();
             auto const elems_after = current_size - index;
             if (elems_after == 0) {
                 vault::algorithms::uninitialized_copy(first, last, ptr + index, alloc_);

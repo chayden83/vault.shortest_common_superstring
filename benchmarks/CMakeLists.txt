@@ -25,6 +25,8 @@ set(ALL_BENCHMARKS
   fsst_dictionary
   segmented_vector
   shortest_common_superstring
+  fam_vector
+  unordered_flat_multimap
   unroll
   proxy_sort
 )
@@ -49,6 +51,7 @@ foreach(benchmark ${ALL_BENCHMARKS})
     vault::static_index
     vault::frozen_vector
     vault::segmented_vector
+    vault::fam-vector
     vault::shortest_common_superstring
     vault::shortest_common_superstring.internal
   )

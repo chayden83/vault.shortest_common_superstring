@@ -285,20 +285,31 @@ TEST_CASE("fam_vector construction, observers, and raw block lifecycle", "[fam_v
         REQUIRE(v[1].val == 99);
     }
 
-    SECTION("19-bit inline-size sentinel overflow and underflow") {
-        constexpr std::size_t max_inline = (1ULL << 19) - 2; // 524286
+    SECTION("16-bit inline-size sentinel overflow and underflow") {
+        constexpr std::size_t max_inline = (1ULL << 16) - 2; // 65534
         fam_vector<std::byte> v(max_inline);
         REQUIRE(v.size() == max_inline);
 
-        v.push_back(std::byte{0xAB}); // Crosses into size_sentinel (524287)
+        v.push_back(std::byte{0xAB}); // Crosses into size_sentinel (65535)
         REQUIRE(v.size() == max_inline + 1);
-        v.push_back(std::byte{0xCD}); // 524288
+        v.push_back(std::byte{0xCD}); // 65536
         REQUIRE(v.size() == max_inline + 2);
         REQUIRE(v.back() == std::byte{0xCD});
 
         v.pop_back();
         v.pop_back(); // Drops back to inline tag
         REQUIRE(v.size() == max_inline);
+
+        // Pre-reserved capacity verifies emplace_back_slow handles in-capacity overflow without reallocating
+        fam_vector<std::byte> reserved;
+        reserved.reserve(max_inline + 4);
+        reserved.resize(max_inline);
+        auto const* const base_ptr = reserved.data();
+        reserved.push_back(std::byte{0x01}); // max_inline -> size_sentinel
+        reserved.push_back(std::byte{0x02}); // size_sentinel -> size_sentinel + 1
+        REQUIRE(reserved.data() == base_ptr);
+        REQUIRE(reserved.size() == max_inline + 2);
+        REQUIRE(reserved.back() == std::byte{0x02});
     }
 }
 

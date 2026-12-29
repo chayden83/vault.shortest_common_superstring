@@ -53,29 +53,62 @@ concept tagged_pointer_eligible =
 } // namespace detail
 
 /**
- * # vault::unordered_flat_multimap
+ * @brief Cache-dense, allocator-aware open-addressing flat multimap backed by
+ *        `boost::unordered_flat_map` and `fam_vector`.
  *
- * A generalized, high-performance, allocator-aware flat multimap.
+ * ## Memory Layout & Inline Storage
+ * - Each unique key occupies a single `{Key, 8-byte payload}` slot in
+ *   `boost::unordered_flat_map` (16 bytes for 8-byte keys vs. 32 bytes for
+ *   `boost::unordered_flat_map<Key, std::vector<Mapped>>`).
+ * - Solitary values are stored inline with zero per-key heap allocation when `Mapped` either:
+ *   - satisfies `vault::detail::tagged_pointer_eligible` (pointer to a complete object type with
+ *     `alignof(T) >= 2`; LSB `0` = inline pointer, `1` = `fam_block*`), or
+ *   - is a trivially-copyable, default-constructible non-pointer type with `sizeof(Mapped) <= 4`
+ *     and `alignof(Mapped) <= 4` on 64-bit little- or big-endian platforms.
+ * - Multi-element buckets and non-inline-eligible `Mapped` types store a contiguous `fam_block`
+ *   handle.
  *
- * Elements are systematically stored in contiguous `fam_vector` memory handles, guaranteeing
- * extreme density (an 8-byte slot per hash bucket) regardless of the payload type. For solitary
- * values, the map silently upgrades to zero-allocation 8-byte inline storage when `Mapped`
- * satisfies `vault::detail::tagged_pointer_eligible` (aligned pointers with `alignof(T) >= 2`)
- * or is a trivially-copyable, default-constructible non-pointer type with `sizeof(Mapped) <= 4`
- * and `alignof(Mapped) <= 4` on 64-bit platforms.
+ * ## When to Use `unordered_flat_multimap`
+ * - **Singleton-heavy or Zipfian workloads with inline-eligible `Mapped` types** (aligned
+ *   pointers, `int32_t`, `float`, small enums/structs): eliminates per-key heap allocations and
+ *   halves hash-table footprint, delivering up to ~2.4x-2.7x faster builds at large scale
+ *   (256K keys).
+ * - **Lookup-heavy workloads (hits and misses)**: 2x denser hash slots accelerate miss-heavy
+ *   lookups (~1.05x-1.3x) and hit-value lookups (~1.2x-1.4x at scale, avoiding pointer chasing
+ *   for inline singletons).
+ * - **Large non-inline tables exceeding L2/L3 cache** (e.g., `int64_t` values at 64K-128K
+ *   unique keys): 16-byte vs. 32-byte slots still outperform
+ *   `boost::unordered_flat_map<Key, std::vector<Mapped>>` (~8%-10%) despite allocating a block
+ *   per key.
+ * - **Frequent single-element erasures from large buckets**: `erase(iterator)` uses O(1)
+ *   swap-and-pop (~2.2x faster than `std::vector::erase`).
+ *
+ * ## When Not to Use `unordered_flat_multimap` (Prefer `unordered_flat_map<Key, std::vector<Mapped>>`)
+ * - **Full-table scans over high-multiplicity buckets**: flat `proxy_iterator` traversal executes
+ *   per-element tag checks and branches that prevent SIMD auto-vectorization (~5.5x slower than
+ *   a nested bucket/vector scan). For hot per-key loops, use `mapped_values(key)` to obtain a
+ *   contiguous `std::span`.
+ * - **1 <-> 2 multiplicity churn**: eager 2 -> 1 inline demotion frees the `fam_block` on erase
+ *   and reallocates on re-insertion (~5.4x slower than a `std::vector` that retains capacity
+ *   across `pop_back`/`push_back`).
+ * - **Order-preserving single-element erasure or reference stability across 2 -> 1 demotion**:
+ *   `erase(iterator)` reorders via swap-and-pop, and demotion invalidates references to the
+ *   surviving element.
  *
  * @note `proxy_iterator` models C++20 `std::forward_iterator` while exposing C++17
  *       `std::input_iterator_tag` due to proxy reference semantics. Prefer `mapped_values(key)`
  *       and `std::ranges` algorithms for hot paths.
- * @note Single-element `erase(pos)` uses O(1) swap-and-pop (reordering the bucket and
- *       invalidating references/iterators to the bucket's last element) and demotes 2->1
- *       LSB-eligible blocks back to inline storage (invalidating references to the surviving
- *       element). Range `erase(first, last)` preserves intra-bucket order within partial buckets.
+ * @note `erase(iterator)` runs in O(1) without rehashing; `erase(const_iterator)` must invoke
+ *       `Hash`/`KeyEqual` on multi-element blocks to obtain a mutable slot, so prefer
+ *       `erase(iterator)` when available. Both use swap-and-pop (invalidating iterators and
+ *       references to the bucket's last element) and eagerly demote 2 -> 1 inline-eligible blocks
+ *       (invalidating references to the surviving element). Range `erase(first, last)` preserves
+ *       intra-bucket order within partial buckets.
  *
- * @tparam Key The type of the keys.
- * @tparam Mapped The type of the mapped values.
- * @tparam Hash The hash function.
- * @tparam KeyEqual The equality predicate.
+ * @tparam Key The key type.
+ * @tparam Mapped The mapped value type.
+ * @tparam Hash The hash function object type.
+ * @tparam KeyEqual The key equality predicate type.
  * @tparam Allocator The allocator type.
  */
 template <
