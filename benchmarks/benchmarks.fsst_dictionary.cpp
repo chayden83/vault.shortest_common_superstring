@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -18,7 +19,7 @@ namespace {
   auto generate_random_strings(std::size_t count, std::size_t length) -> std::vector<std::string> {
     auto result = std::vector<std::string>{};
     result.reserve(count);
-    auto engine = std::mt19937{std::random_device{}()};
+    auto engine = std::mt19937{42};
     auto dist   = std::uniform_int_distribution<int>{'a', 'z'};
     for (auto i = std::size_t{0}; i < count; ++i) {
       auto s = std::string{};
@@ -35,7 +36,7 @@ namespace {
     auto result = std::vector<std::string>{};
     result.reserve(count);
     auto chars = std::string_view{"0123456789ABCDEF"};
-    auto rng   = std::mt19937{std::random_device{}()};
+    auto rng   = std::mt19937{42};
     auto dist  = std::uniform_int_distribution<std::size_t>(0, 15);
     for (auto i = std::size_t{0}; i < count; ++i) {
       auto s = std::string{};
@@ -54,7 +55,7 @@ namespace {
     auto prefixes = std::vector<std::string>{
       "https://www.google.com/search?q=", "https://api.github.com/users/", "http://example.com/item/"};
     auto suffixes  = std::vector<std::string>{"&sourceid=chrome", "?v=4", "/details"};
-    auto rng       = std::mt19937{std::random_device{}()};
+    auto rng       = std::mt19937{42};
     auto p_dist    = std::uniform_int_distribution<std::size_t>(0, 2);
     auto char_dist = std::uniform_int_distribution<int>{'a', 'z'};
     for (auto i = std::size_t{0}; i < count; ++i) {
@@ -77,7 +78,7 @@ namespace {
       weights.push_back(1.0 / static_cast<double>(i));
     }
     auto len_dist  = std::discrete_distribution<std::size_t>(weights.begin(), weights.end());
-    auto rng       = std::mt19937{std::random_device{}()};
+    auto rng       = std::mt19937{42};
     auto char_dist = std::uniform_int_distribution<int>{'a', 'z'};
     for (std::size_t i = 0; i < count; ++i) {
       std::size_t len = len_dist(rng) + 1;
@@ -150,17 +151,26 @@ static void BM_Construction_Map(benchmark::State& state) {
   auto const input     = generate_data(count, type);
   auto const raw_bytes = total_raw_size(input);
 
-  for (auto _ : state) {
-    auto [dict, keys] = build_with_map<MapType>(input);
-    benchmark::DoNotOptimize(dict);
-    benchmark::DoNotOptimize(keys);
+  using result_t = decltype(build_with_map<MapType>(input));
+  std::optional<result_t> built;
+  double                  last_ratio = 0.0;
 
-    auto total_compressed_size =
-      static_cast<double>(dict.size_in_bytes()) + static_cast<double>(keys.size() * sizeof(vault::algorithm::fsst_key));
-    state.counters["Ratio"] = static_cast<double>(raw_bytes) / total_compressed_size;
+  for (auto _ : state) {
+    auto& res = built.emplace(build_with_map<MapType>(input));
+    benchmark::DoNotOptimize(res.first);
+    benchmark::DoNotOptimize(res.second);
+    benchmark::ClobberMemory();
+
+    state.PauseTiming();
+    auto total_compressed_size = static_cast<double>(res.first.size_in_bytes())
+      + static_cast<double>(res.second.size() * sizeof(vault::algorithm::fsst_key));
+    last_ratio = static_cast<double>(raw_bytes) / total_compressed_size;
+    built.reset();
+    state.ResumeTiming();
   }
-  state.SetItemsProcessed(state.iterations() * count);
-  state.SetBytesProcessed(state.iterations() * raw_bytes);
+  state.counters["Ratio"] = last_ratio;
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
+  state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(raw_bytes));
 }
 
 static void BM_Lookup_Sequential(benchmark::State& state) {
@@ -170,12 +180,15 @@ static void BM_Lookup_Sequential(benchmark::State& state) {
   auto const raw_bytes = total_raw_size(input);
   auto [dict, keys]    = build_with_map<boost::unordered_flat_map>(input);
   for (auto _ : state) {
-    for (const auto& key : keys) {
-      benchmark::DoNotOptimize(dict[key]);
+    auto const* keys_ptr = keys.data();
+    benchmark::DoNotOptimize(keys_ptr);
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+      // Note: dict[key] returns std::optional<std::string> by value (measures decode + string allocation)
+      benchmark::DoNotOptimize(dict[keys_ptr[i]]);
     }
   }
-  state.SetItemsProcessed(state.iterations() * keys.size());
-  state.SetBytesProcessed(state.iterations() * raw_bytes);
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(keys.size()));
+  state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(raw_bytes));
 }
 
 static void BM_Lookup_RandomOrder(benchmark::State& state) {
@@ -184,15 +197,17 @@ static void BM_Lookup_RandomOrder(benchmark::State& state) {
   auto const input     = generate_data(count, type);
   auto const raw_bytes = total_raw_size(input);
   auto [dict, keys]    = build_with_map<boost::unordered_flat_map>(input);
-  auto rng             = std::mt19937{std::random_device{}()};
+  auto rng             = std::mt19937{1337};
   std::shuffle(keys.begin(), keys.end(), rng);
   for (auto _ : state) {
-    for (const auto& key : keys) {
-      benchmark::DoNotOptimize(dict[key]);
+    auto const* keys_ptr = keys.data();
+    benchmark::DoNotOptimize(keys_ptr);
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+      benchmark::DoNotOptimize(dict[keys_ptr[i]]);
     }
   }
-  state.SetItemsProcessed(state.iterations() * keys.size());
-  state.SetBytesProcessed(state.iterations() * raw_bytes);
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(keys.size()));
+  state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(raw_bytes));
 }
 
 static void BM_SamplingRatio(benchmark::State& state) {
@@ -203,15 +218,27 @@ static void BM_SamplingRatio(benchmark::State& state) {
   std::size_t                                          count     = 1'000'000;
   auto const                                           input     = generate_data(count, type);
   auto const                                           raw_bytes = total_raw_size(input);
+
+  using result_t = decltype(build_with_map<boost::unordered_flat_map>(input, ratio));
+  std::optional<result_t> built;
+  double                  last_ratio = 0.0;
+
   for (auto _ : state) {
-    auto [dict, keys] = build_with_map<boost::unordered_flat_map>(input, ratio);
-    benchmark::DoNotOptimize(dict);
-    auto total_compressed_size =
-      static_cast<double>(dict.size_in_bytes()) + static_cast<double>(keys.size() * sizeof(vault::algorithm::fsst_key));
-    state.counters["Ratio"] = static_cast<double>(raw_bytes) / total_compressed_size;
+    auto& res = built.emplace(build_with_map<boost::unordered_flat_map>(input, ratio));
+    benchmark::DoNotOptimize(res.first);
+    benchmark::DoNotOptimize(res.second);
+    benchmark::ClobberMemory();
+
+    state.PauseTiming();
+    auto total_compressed_size = static_cast<double>(res.first.size_in_bytes())
+      + static_cast<double>(res.second.size() * sizeof(vault::algorithm::fsst_key));
+    last_ratio = static_cast<double>(raw_bytes) / total_compressed_size;
+    built.reset();
+    state.ResumeTiming();
   }
-  state.SetItemsProcessed(state.iterations() * count);
-  state.SetBytesProcessed(state.iterations() * raw_bytes);
+  state.counters["Ratio"] = last_ratio;
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
+  state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(raw_bytes));
 }
 
 static void CustomArgs(benchmark::internal::Benchmark* b) {

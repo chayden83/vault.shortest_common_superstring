@@ -61,26 +61,38 @@ namespace {
 
   // --- Helpers & Generators ---
 
-  // Generates N random strings of fixed length L
-  auto generate_fixed_strings(std::size_t count, std::size_t length)
-    -> std::vector<std::string>
-  {
-    auto rng  = std::mt19937{std::random_device{}()};
-    auto dist = std::uniform_int_distribution<char>{'a', 'z'};
+  // Generates N deterministic random strings of fixed length L
+  auto generate_fixed_strings(std::size_t count, std::size_t length) -> std::vector<std::string> {
+    auto rng  = std::mt19937{42};
+    auto dist = std::uniform_int_distribution<int>{'a', 'z'};
 
     auto result = std::vector<std::string>(count);
     for (auto& s : result) {
       s.resize(length);
       for (auto& c : s) {
-        c = dist(rng);
+        c = static_cast<char>(dist(rng));
       }
     }
     return result;
   }
 
+  // Deterministically converts ~50% of lowercase letters to uppercase so
+  // case-insensitive comparators exercise realistic branch misprediction.
+  auto to_mixed_case(std::vector<std::string> strings) -> std::vector<std::string> {
+    auto rng  = std::mt19937{1337};
+    auto coin = std::uniform_int_distribution<int>{0, 1};
+    for (auto& s : strings) {
+      for (auto& c : s) {
+        if (c >= 'a' && c <= 'z' && coin(rng) == 1) {
+          c = static_cast<char>(c - 32);
+        }
+      }
+    }
+    return strings;
+  }
+
   // Fetches a subset of the variable-length dictionary
-  auto get_variable_strings(std::size_t count) -> std::vector<std::string>
-  {
+  auto get_variable_strings(std::size_t count) -> std::vector<std::string> {
     return vault::internal::random_words_10k()
       | ::ranges::views::transform([](auto arg) { return std::string{arg}; })
       | ::ranges::views::take_exactly(count) | ::ranges::to<std::vector>();
@@ -89,9 +101,7 @@ namespace {
   // --- Custom Types & Comparators ---
 
   struct fast_case_insensitive_eq {
-    [[nodiscard]]
-    auto operator()(char a, char b) const -> bool
-    {
+    [[nodiscard]] auto operator()(char a, char b) const -> bool {
       auto const la = (a >= 'A' && a <= 'Z') ? static_cast<char>(a + 32) : a;
       auto const lb = (b >= 'A' && b <= 'Z') ? static_cast<char>(b + 32) : b;
       return la == lb;
@@ -106,34 +116,10 @@ namespace {
 } // namespace
 
 // ----------------------------------------------------------------------------
-// User's Original Benchmark
+// Benchmarks
 // ----------------------------------------------------------------------------
 
-void shortest_common_superstring(benchmark::State& state)
-{
-  auto strings = vault::internal::random_words_10k()
-    | ::ranges::views::transform([](auto arg) { return std::string{arg}; })
-    | ::ranges::views::take_exactly(state.range(0))
-    | ::ranges::to<std::vector>();
-
-  using superstring_bounds_t =
-    vault::algorithm::greedy_shortest_common_superstring_fn::
-      superstring_bounds_t<std::vector<std::string>>;
-
-  auto out = std::vector<superstring_bounds_t>(10000);
-
-  for (auto _ : state) {
-    benchmark::DoNotOptimize(
-      vault::algorithm::shortest_common_superstring(strings, out.begin()));
-  }
-}
-
-// ----------------------------------------------------------------------------
-// New Extended Benchmarks
-// ----------------------------------------------------------------------------
-
-void bm_baseline_variable(benchmark::State& state)
-{
+void bm_baseline_variable(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
   auto       strings = get_variable_strings(count);
 
@@ -145,11 +131,13 @@ void bm_baseline_variable(benchmark::State& state)
   for (auto _ : state) {
     benchmark::DoNotOptimize(
       vault::algorithm::shortest_common_superstring(strings, out.begin()));
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
   }
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-void bm_baseline_fixed_32(benchmark::State& state)
-{
+void bm_baseline_fixed_32(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
   auto       strings = generate_fixed_strings(count, 32);
 
@@ -161,13 +149,15 @@ void bm_baseline_fixed_32(benchmark::State& state)
   for (auto _ : state) {
     benchmark::DoNotOptimize(
       vault::algorithm::shortest_common_superstring(strings, out.begin()));
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
   }
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-void bm_comparator_variable(benchmark::State& state)
-{
+void bm_comparator_variable(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
-  auto       strings = get_variable_strings(count);
+  auto       strings = to_mixed_case(get_variable_strings(count));
 
   using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::
     superstring_bounds_t<decltype(strings)>;
@@ -178,13 +168,15 @@ void bm_comparator_variable(benchmark::State& state)
   for (auto _ : state) {
     benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(
       strings, out.begin(), comp));
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
   }
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-void bm_comparator_fixed_32(benchmark::State& state)
-{
+void bm_comparator_fixed_32(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
-  auto       strings = generate_fixed_strings(count, 32);
+  auto       strings = to_mixed_case(generate_fixed_strings(count, 32));
 
   using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::
     superstring_bounds_t<decltype(strings)>;
@@ -195,16 +187,15 @@ void bm_comparator_fixed_32(benchmark::State& state)
   for (auto _ : state) {
     benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(
       strings, out.begin(), comp));
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
   }
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-void bm_projection_widgets(benchmark::State& state)
-{
+void bm_projection_widgets(benchmark::State& state) {
   auto const count = static_cast<std::size_t>(state.range(0));
 
-  // Correctly construct a vector of vectors (sequences) of widgets.
-  // We base this on the random string data to ensure overlap characteristics
-  // are preserved.
   auto raw_strings = get_variable_strings(count);
 
   auto widgets_sequences = raw_strings
@@ -225,14 +216,15 @@ void bm_projection_widgets(benchmark::State& state)
   for (auto _ : state) {
     benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(
       widgets_sequences, out.begin(), proj));
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
   }
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
-void bm_int_vectors_variable(benchmark::State& state)
-{
+void bm_int_vectors_variable(benchmark::State& state) {
   auto const count = static_cast<std::size_t>(state.range(0));
 
-  // Fix pipe error by capturing input strings first
   auto raw_strings = get_variable_strings(count);
 
   auto input = raw_strings
@@ -251,11 +243,13 @@ void bm_int_vectors_variable(benchmark::State& state)
   for (auto _ : state) {
     benchmark::DoNotOptimize(
       vault::algorithm::shortest_common_superstring(input, out.begin()));
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
   }
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
 }
 
 // Register Benchmarks
-BENCHMARK(shortest_common_superstring)->RangeMultiplier(2)->Range(256, 10000);
 BENCHMARK(bm_baseline_variable)->RangeMultiplier(2)->Range(256, 4096);
 BENCHMARK(bm_baseline_fixed_32)->RangeMultiplier(2)->Range(256, 4096);
 BENCHMARK(bm_comparator_variable)->RangeMultiplier(2)->Range(256, 4096);

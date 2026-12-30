@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -58,9 +59,14 @@ static void BM_JaggedArray_SizeScan(benchmark::State& state) {
   auto const indices = make_random_indices(kLookupBatch, n);
 
   for (auto _ : state) {
+    auto const* outer_ptr = outer.data();
+    auto const* idx_ptr   = indices.data();
+    benchmark::DoNotOptimize(outer_ptr);
+    benchmark::DoNotOptimize(idx_ptr);
+
     std::size_t sum = 0;
-    for (auto const idx : indices) {
-      sum += outer[idx].size();
+    for (std::size_t i = 0; i < kLookupBatch; ++i) {
+      sum += outer_ptr[idx_ptr[i]].size();
     }
     benchmark::DoNotOptimize(sum);
   }
@@ -94,10 +100,16 @@ static void BM_JaggedArray_SparseRandomRead(benchmark::State& state) {
   auto const indices = make_random_indices(kLookupBatch, n);
 
   for (auto _ : state) {
+    auto const* outer_ptr = outer.data();
+    auto const* idx_ptr   = indices.data();
+    benchmark::DoNotOptimize(outer_ptr);
+    benchmark::DoNotOptimize(idx_ptr);
+
     std::int64_t sum = 0;
-    for (auto const idx : indices) {
-      if (!outer[idx].empty()) {
-        sum += outer[idx][0];
+    for (std::size_t i = 0; i < kLookupBatch; ++i) {
+      auto const idx = idx_ptr[i];
+      if (!outer_ptr[idx].empty()) {
+        sum += outer_ptr[idx][0];
       }
     }
     benchmark::DoNotOptimize(sum);
@@ -142,9 +154,12 @@ static void BM_SequentialIteration(benchmark::State& state) {
   }
 
   for (auto _ : state) {
+    auto const* data_ptr = c.data();
+    benchmark::DoNotOptimize(data_ptr);
+
     std::int64_t sum = 0;
-    for (int const v : c) {
-      sum += v;
+    for (std::size_t i = 0; i < n; ++i) {
+      sum += data_ptr[i];
     }
     benchmark::DoNotOptimize(sum);
   }
@@ -160,19 +175,30 @@ template <typename Container, bool Reserve>
 static void BM_PushBack_SingleVector(benchmark::State& state) {
   auto const n = static_cast<std::size_t>(state.range(0));
 
+  auto const batch = std::max<std::size_t>(1, 16384 / n);
+  std::vector<std::optional<Container>> slots(batch);
+
   for (auto _ : state) {
-    Container c;
-    if constexpr (Reserve) {
-      c.reserve(n);
+    for (auto& slot : slots) {
+      auto& c = slot.emplace();
+      if constexpr (Reserve) {
+        c.reserve(n);
+      }
+      for (std::size_t i = 0; i < n; ++i) {
+        c.push_back(static_cast<int>(i));
+      }
+      benchmark::DoNotOptimize(c.data());
     }
-    for (std::size_t i = 0; i < n; ++i) {
-      c.push_back(static_cast<int>(i));
-    }
-    benchmark::DoNotOptimize(c.data());
     benchmark::ClobberMemory();
+
+    state.PauseTiming();
+    for (auto& slot : slots) {
+      slot.reset();
+    }
+    state.ResumeTiming();
   }
 
-  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch * n));
 }
 
 // -----------------------------------------------------------------------------

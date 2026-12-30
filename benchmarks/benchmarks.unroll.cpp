@@ -1,6 +1,7 @@
 #include <benchmark/benchmark.h>
 
 #include <cstdint>
+#include <random>
 #include <vector>
 
 #include <vault/unroll/unroll.hpp>
@@ -12,12 +13,11 @@ namespace {
   // Helper to generate a realistic JSON-like payload with escaped characters
   auto generate_json_payload(std::size_t size) -> std::vector<char> {
     auto data = std::vector<char>(size, 'a');
-    auto seed = std::uint64_t{12345};
+    auto rng  = std::mt19937_64{12345};
+    auto dist = std::uniform_int_distribution<int>{0, 99};
 
     for (auto i = std::size_t{0}; i < size; ++i) {
-      seed          = seed * 1103515245 + 12345;
-      auto rand_val = seed % 100;
-
+      auto const rand_val = dist(rng);
       if (rand_val < 5) {
         data[i] = '"'; // 5% chance of a quote
       } else if (rand_val < 8) {
@@ -35,11 +35,14 @@ namespace {
     auto data = generate_json_payload(size);
 
     for (auto _ : state) {
+      auto const* ptr = data.data();
+      benchmark::DoNotOptimize(ptr);
+
       auto quote_count = std::size_t{0};
       auto is_escaped  = false;
 
       for (auto i = std::size_t{0}; i < size; ++i) {
-        auto c = data[i];
+        auto c = ptr[i];
         if (c == '\\') {
           is_escaped = !is_escaped;
         } else {
@@ -52,6 +55,8 @@ namespace {
 
       benchmark::DoNotOptimize(quote_count);
     }
+
+    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(size));
   }
 
   BENCHMARK(bm_standard_loop)->RangeMultiplier(8)->Range(1024, 8388608);
@@ -64,11 +69,14 @@ namespace {
     auto data = generate_json_payload(size);
 
     for (auto _ : state) {
+      auto const* ptr = data.data();
+      benchmark::DoNotOptimize(ptr);
+
       auto quote_count = std::size_t{0};
       auto is_escaped  = false;
 
       vault::unroll_loop<unroll_factor>(std::size_t{0}, size, [&](auto i) {
-        auto c = data[i];
+        auto c = ptr[i];
         if (c == '\\') {
           is_escaped = !is_escaped;
         } else {
@@ -81,6 +89,8 @@ namespace {
 
       benchmark::DoNotOptimize(quote_count);
     }
+
+    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(size));
   }
 
   BENCHMARK(bm_vault_unroll)->RangeMultiplier(8)->Range(1024, 8388608);
@@ -93,6 +103,9 @@ namespace {
     auto data = generate_json_payload(size);
 
     for (auto _ : state) {
+      auto const* ptr = data.data();
+      benchmark::DoNotOptimize(ptr);
+
       auto quote_count = std::size_t{0};
       auto is_escaped  = false;
 
@@ -102,7 +115,7 @@ namespace {
 #pragma GCC unroll 8
 #endif
       for (auto i = std::size_t{0}; i < size; ++i) {
-        auto c = data[i];
+        auto c = ptr[i];
         if (c == '\\') {
           is_escaped = !is_escaped;
         } else {
@@ -115,6 +128,8 @@ namespace {
 
       benchmark::DoNotOptimize(quote_count);
     }
+
+    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(size));
   }
 
   BENCHMARK(bm_pragma_unroll)->RangeMultiplier(8)->Range(1024, 8388608);

@@ -1,7 +1,10 @@
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <memory_resource>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -15,35 +18,43 @@
 // -----------------------------------------------------------------------------
 using ValueType = size_t; // Simple type to measure container overhead specifically
 
-// We compare against std::deque (stable refs) and std::vector (baseline,
-// unstable refs) We also include std::list just to show how slow non-contiguous
-// memory is.
-
 // -----------------------------------------------------------------------------
 // 1. Pure Append Benchmark (Push Back)
 // -----------------------------------------------------------------------------
 
 template <typename Container> static void BM_PushBack(benchmark::State& state) {
+  auto const n     = static_cast<std::size_t>(state.range(0));
+  auto const batch = std::max<std::size_t>(1, 16384 / n);
+  std::vector<std::optional<Container>> slots(batch);
+
   for (auto _ : state) {
-    Container c;
-    // prevent optimization
-    benchmark::DoNotOptimize(c);
-    for (int i = 0; i < state.range(0); ++i) {
-      c.push_back(i);
+    for (auto& slot : slots) {
+      auto& c = slot.emplace();
+      for (std::size_t i = 0; i < n; ++i) {
+        c.push_back(i);
+      }
+      benchmark::DoNotOptimize(c.size());
     }
     benchmark::ClobberMemory();
+
+    state.PauseTiming();
+    for (auto& slot : slots) {
+      slot.reset();
+    }
+    state.ResumeTiming();
   }
-  state.SetComplexityN(state.range(0));
+
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch * n));
 }
 
 // Register for segmented_vector
-BENCHMARK_TEMPLATE(BM_PushBack, segmented_vector<ValueType>)->RangeMultiplier(8)->Range(8, 2 << 15)->Complexity();
+BENCHMARK_TEMPLATE(BM_PushBack, segmented_vector<ValueType>)->RangeMultiplier(8)->Range(8, 2 << 15);
 
 // Register for std::deque
-BENCHMARK_TEMPLATE(BM_PushBack, std::deque<ValueType>)->RangeMultiplier(8)->Range(8, 2 << 15)->Complexity();
+BENCHMARK_TEMPLATE(BM_PushBack, std::deque<ValueType>)->RangeMultiplier(8)->Range(8, 2 << 15);
 
 // Register for std::vector
-BENCHMARK_TEMPLATE(BM_PushBack, std::vector<ValueType>)->RangeMultiplier(8)->Range(8, 2 << 15)->Complexity();
+BENCHMARK_TEMPLATE(BM_PushBack, std::vector<ValueType>)->RangeMultiplier(8)->Range(8, 2 << 15);
 
 // -----------------------------------------------------------------------------
 // 2. Pure Random Access Benchmark
@@ -51,94 +62,111 @@ BENCHMARK_TEMPLATE(BM_PushBack, std::vector<ValueType>)->RangeMultiplier(8)->Ran
 
 template <typename Container> static void BM_RandomAccess(benchmark::State& state) {
   // Setup container
-  size_t    N = state.range(0);
-  Container c;
-  for (size_t i = 0; i < N; ++i) {
+  auto const n = static_cast<std::size_t>(state.range(0));
+  Container  c;
+  for (std::size_t i = 0; i < n; ++i) {
     c.push_back(i);
   }
 
-  // Generate random indices beforehand to strictly measure access time, not RNG
-  // time
-  std::vector<size_t>                   indices(10000); // 10k batch
-  std::mt19937                          rng(12345);
-  std::uniform_int_distribution<size_t> dist(0, N - 1);
+  // Power-of-two index table scaled with N so large containers exercise L2/L3/DRAM
+  auto const table_size = std::min<std::size_t>(n, 65536);
+  auto const mask       = table_size - 1;
+  std::vector<std::size_t>                   indices(table_size);
+  std::mt19937_64                            rng(12345);
+  std::uniform_int_distribution<std::size_t> dist(0, n - 1);
   for (auto& idx : indices) {
     idx = dist(rng);
   }
 
-  size_t batch_idx = 0;
+  std::size_t batch_idx = 0;
 
   for (auto _ : state) {
-    // Access 1000 random elements per iteration
-    size_t sum = 0;
-    for (int i = 0; i < 1000; ++i) {
-      // Access
-      sum += c[indices[batch_idx++ % indices.size()]];
+    // Prevent LICM across iterations while keeping inner loop barrier-free
+    auto const* idx_ptr = indices.data();
+    benchmark::DoNotOptimize(idx_ptr);
+
+    std::size_t sum = 0;
+    for (std::size_t i = 0; i < 1024; ++i) {
+      sum += c[idx_ptr[batch_idx++ & mask]];
     }
     benchmark::DoNotOptimize(sum);
   }
-  state.SetItemsProcessed(state.iterations() * 1000);
+  state.SetItemsProcessed(state.iterations() * 1024);
 }
 
 BENCHMARK_TEMPLATE(BM_RandomAccess, segmented_vector<ValueType>)->Range(1 << 10, 1 << 20); // 1K to 1M elements
-
 BENCHMARK_TEMPLATE(BM_RandomAccess, std::deque<ValueType>)->Range(1 << 10, 1 << 20);
-
 BENCHMARK_TEMPLATE(BM_RandomAccess, std::vector<ValueType>)->Range(1 << 10, 1 << 20);
 
 // -----------------------------------------------------------------------------
 // 3. Read/Write Ratio (The "Tipping Point" Test)
 // -----------------------------------------------------------------------------
-// This benchmark simulates a "real world" loop where we occasionally append
-// but mostly read, or vice versa.
+// Pre-generates a fixed batch of read/write operations and keeps the container
+// bounded at max_size (pop_back + push_back on writes) to avoid per-op
+// PauseTiming(), in-loop RNG overhead, and unbounded memory growth.
 //
 // Arguments:
-// Arg(0): Total size (fixed at 100,000 for this test)
+// Arg(0): Container size (fixed at 100,000 for this test)
 // Arg(1): Read Percentage (0 to 100).
-//         0 = All Appends. 100 = All Reads.
+//         0 = All Writes. 100 = All Reads.
 // -----------------------------------------------------------------------------
 
 template <typename Container> static void BM_MixedReadWrite(benchmark::State& state) {
-  size_t current_size    = 0;
-  size_t max_size        = state.range(0); // e.g., 100,000
-  long   read_percentage = state.range(1);
+  auto const max_size        = static_cast<std::size_t>(state.range(0));
+  auto const read_percentage = state.range(1);
 
-  // Pre-fill a bit so we aren't reading empty
-  Container c;
-  for (int i = 0; i < 1000; ++i) {
-    c.push_back(i);
+  constexpr std::size_t kInitialSize = 1000;
+  Container base;
+  for (std::size_t i = 0; i < kInitialSize; ++i) {
+    base.push_back(static_cast<ValueType>(i));
   }
-  current_size = 1000;
 
-  std::mt19937                          rng(12345);
-  std::uniform_int_distribution<long>   op_dist(0, 99);
-  std::uniform_int_distribution<size_t> idx_dist; // distribution changes as size grows
+  struct Op {
+    std::size_t idx;
+    bool        is_read;
+  };
+  std::vector<Op> ops(max_size);
 
-  for (auto _ : state) {
-    state.PauseTiming();
-    // Re-generate distribution range based on current size
-    // (Expensive, so we pause timing, though realistic workload might not)
-    idx_dist = std::uniform_int_distribution<size_t>(0, current_size - 1);
-    long op  = op_dist(rng);
-    state.ResumeTiming();
-
-    if (op < read_percentage) {
-      // READ Operation
-      size_t idx = idx_dist(rng);
-      auto   val = c[idx];
-      benchmark::DoNotOptimize(val);
+  std::mt19937_64                     rng(12345);
+  std::uniform_int_distribution<long> op_dist(0, 99);
+  std::size_t                         sim_size = kInitialSize;
+  for (auto& op : ops) {
+    op.is_read = (op_dist(rng) < read_percentage);
+    if (op.is_read) {
+      op.idx = std::uniform_int_distribution<std::size_t>(0, sim_size - 1)(rng);
     } else {
-      // WRITE (Append) Operation
-      c.push_back(static_cast<ValueType>(current_size));
-      current_size++;
+      op.idx = 0;
+      ++sim_size;
     }
   }
+
+  std::optional<Container> slot;
+  for (auto _ : state) {
+    state.PauseTiming();
+    slot.reset();
+    auto& c = slot.emplace(base);
+    state.ResumeTiming();
+
+    auto const* ops_ptr = ops.data();
+    benchmark::DoNotOptimize(ops_ptr);
+
+    ValueType sum = 0;
+    for (std::size_t i = 0; i < max_size; ++i) {
+      if (ops_ptr[i].is_read) {
+        sum += c[ops_ptr[i].idx];
+      } else {
+        c.push_back(static_cast<ValueType>(i));
+      }
+    }
+    benchmark::DoNotOptimize(sum);
+    benchmark::DoNotOptimize(c.size());
+    benchmark::ClobberMemory();
+  }
+
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(max_size));
 }
 
-// Define the arguments: Size fixed at 100k. Vary Read %: 0, 10, 50, 90, 99,
-// 100.
 static void CustomArguments(benchmark::internal::Benchmark* b) {
-  // Check ratios at 100k elements
   int N = 100000;
   b->Args({N, 0});   // 100% Write
   b->Args({N, 20});  // 80% Write, 20% Read
@@ -154,90 +182,84 @@ BENCHMARK_TEMPLATE(BM_MixedReadWrite, segmented_vector<ValueType>)->Apply(Custom
 BENCHMARK_TEMPLATE(BM_MixedReadWrite, std::deque<ValueType>)->Apply(CustomArguments);
 BENCHMARK_TEMPLATE(BM_MixedReadWrite, std::vector<ValueType>)->Apply(CustomArguments);
 
-// Define a PMR-compatible alias for the segmented_vector
+// Define PMR-compatible aliases for monotonic allocator comparison
 using PmrSegmentedVector = segmented_vector<size_t, std::pmr::polymorphic_allocator<size_t>>;
+using PmrVector          = std::pmr::vector<size_t>;
+using PmrDeque           = std::pmr::deque<size_t>;
 
-static void BM_PushBack_Monotonic(benchmark::State& state) {
-  size_t N = state.range(0);
+template <typename PmrContainer> static void BM_PushBack_Monotonic(benchmark::State& state) {
+  auto const n = static_cast<std::size_t>(state.range(0));
 
-  // Calculate a buffer size large enough to hold N elements + overhead (spine,
-  // etc.) We multiply by 2 to be safe and ensure we never hit the upstream
-  // allocator.
-  size_t buffer_size = (N * sizeof(size_t)) * 2 + 4096;
-
-  // Allocate the raw memory ONCE outside the timing loop.
-  // This removes 'malloc' and 'mmap' costs entirely from the benchmark
-  // measurements.
+  // Large enough to hold N elements + geometric/spine growth overhead without upstream allocation.
+  auto const buffer_size = (n * sizeof(size_t)) * 4 + 8192;
   std::vector<std::byte> buffer(buffer_size);
 
   for (auto _ : state) {
-    // Construct a monotonic resource over the pre-allocated buffer.
-    // This is extremely fast (just pointer initialization).
     std::pmr::monotonic_buffer_resource pool(buffer.data(), buffer.size(), std::pmr::null_memory_resource());
+    PmrContainer                        c(&pool);
 
-    // Create vector using the pool
-    PmrSegmentedVector sv(&pool);
-
-    // Perform the actual work
-    for (int i = 0; i < N; ++i) {
-      sv.push_back(i);
+    for (std::size_t i = 0; i < n; ++i) {
+      c.push_back(i);
     }
 
-    // Destructor of sv runs here, but no deallocation happens
-    // because the pool owns the memory.
+    benchmark::DoNotOptimize(c.size());
+    benchmark::DoNotOptimize(buffer.data());
+    benchmark::ClobberMemory();
   }
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
   state.SetComplexityN(state.range(0));
 }
 
-// Register the benchmark with the same ranges as before
-BENCHMARK(BM_PushBack_Monotonic)->RangeMultiplier(8)->Range(8, 2 << 15)->Complexity();
+BENCHMARK_TEMPLATE(BM_PushBack_Monotonic, PmrSegmentedVector)->RangeMultiplier(8)->Range(8, 2 << 15)->Complexity();
+BENCHMARK_TEMPLATE(BM_PushBack_Monotonic, PmrDeque)->RangeMultiplier(8)->Range(8, 2 << 15)->Complexity();
+BENCHMARK_TEMPLATE(BM_PushBack_Monotonic, PmrVector)->RangeMultiplier(8)->Range(8, 2 << 15)->Complexity();
 
 // -----------------------------------------------------------------------------
 // 4. Iteration Benchmark (Traverse All Elements)
 // -----------------------------------------------------------------------------
 
 template <typename Container> static void BM_Iteration(benchmark::State& state) {
-  size_t    N = state.range(0);
-  Container c;
-  // Fill container
-  for (size_t i = 0; i < N; ++i) {
+  auto const n = static_cast<std::size_t>(state.range(0));
+  Container  c;
+  for (std::size_t i = 0; i < n; ++i) {
     c.push_back(static_cast<typename Container::value_type>(i));
   }
 
   for (auto _ : state) {
-    // Use a volatile sink to ensure the loop isn't optimized away,
-    // but keep the operation simple (addition) to expose iterator overhead.
-    size_t sum = 0;
-    for (const auto& val : c) {
+    // Prevent LICM across iterations without adding per-element barrier overhead
+    auto const* c_ptr = &c;
+    benchmark::DoNotOptimize(c_ptr);
+
+    std::size_t sum = 0;
+    for (const auto& val : *c_ptr) {
       sum += val;
     }
     benchmark::DoNotOptimize(sum);
   }
 
-  // Report items processed per second (throughput)
-  state.SetItemsProcessed(state.iterations() * N);
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
 }
 
-BENCHMARK_TEMPLATE(BM_Iteration, segmented_vector<size_t>)->Range(1 << 12, 1 << 20); // 4k to 1M elements
-
+BENCHMARK_TEMPLATE(BM_Iteration, segmented_vector<size_t>)->Range(1 << 12, 1 << 20);
 BENCHMARK_TEMPLATE(BM_Iteration, std::deque<size_t>)->Range(1 << 12, 1 << 20);
-
 BENCHMARK_TEMPLATE(BM_Iteration, std::vector<size_t>)->Range(1 << 12, 1 << 20);
 
 template <typename Container> static void BM_ForEachSegment(benchmark::State& state) {
-  size_t    N = state.range(0);
-  Container c;
-  for (size_t i = 0; i < N; ++i) {
+  auto const n = static_cast<std::size_t>(state.range(0));
+  Container  c;
+  for (std::size_t i = 0; i < n; ++i) {
     c.push_back(i);
   }
 
   for (auto _ : state) {
-    size_t sum = 0;
-    // Lambda inlines perfectly, exposing the addition to the optimizer
-    c.for_each_segment([&](size_t val) { sum += val; });
+    auto const* c_ptr = &c;
+    benchmark::DoNotOptimize(c_ptr);
+
+    std::size_t sum = 0;
+    c_ptr->for_each_segment([&](size_t val) { sum += val; });
     benchmark::DoNotOptimize(sum);
   }
-  state.SetItemsProcessed(state.iterations() * N);
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
 }
 
 BENCHMARK_TEMPLATE(BM_ForEachSegment, segmented_vector<size_t>)->Range(1 << 12, 1 << 20);

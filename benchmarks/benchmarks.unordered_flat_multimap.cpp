@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <type_traits>
 #include <utility>
@@ -211,13 +212,18 @@ static void BM_Build_MostlySingletons(benchmark::State& state) {
   auto const n    = static_cast<std::size_t>(state.range(0));
   auto       data = make_mostly_singleton_entries<mapped>(n);
 
+  std::optional<Map> m;
   for (auto _ : state) {
-    Map m;
+    auto& map = m.emplace();
     for (auto const& [k, v] : data.entries) {
-      traits::emplace_kv(m, k, v);
+      traits::emplace_kv(map, k, v);
     }
-    benchmark::DoNotOptimize(m.size());
+    benchmark::DoNotOptimize(map.size());
     benchmark::ClobberMemory();
+
+    state.PauseTiming();
+    m.reset();
+    state.ResumeTiming();
   }
 
   state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
@@ -238,17 +244,21 @@ static void BM_Lookup_MissHeavy(benchmark::State& state) {
   for (auto const& [k, v] : data.entries) {
     traits::emplace_kv(m, k, v);
   }
-  auto const queries = make_lookup_keys(data.present_keys, kLookupBatch, 80);
+  auto const batch   = std::min<std::size_t>(n, 65536);
+  auto const queries = make_lookup_keys(data.present_keys, batch, 80);
 
   for (auto _ : state) {
+    auto const* q_ptr = queries.data();
+    benchmark::DoNotOptimize(q_ptr);
+
     std::uint64_t sum = 0;
-    for (auto const k : queries) {
-      sum += traits::lookup_sum(m, k);
+    for (std::size_t i = 0; i < batch; ++i) {
+      sum += traits::lookup_sum(m, q_ptr[i]);
     }
     benchmark::DoNotOptimize(sum);
   }
 
-  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kLookupBatch));
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch));
 }
 
 // -----------------------------------------------------------------------------
@@ -266,17 +276,21 @@ static void BM_Lookup_HitValues(benchmark::State& state) {
   for (auto const& [k, v] : data.entries) {
     traits::emplace_kv(m, k, v);
   }
-  auto const queries = make_lookup_keys(data.present_keys, kLookupBatch, 0);
+  auto const batch   = std::min<std::size_t>(n, 65536);
+  auto const queries = make_lookup_keys(data.present_keys, batch, 0);
 
   for (auto _ : state) {
+    auto const* q_ptr = queries.data();
+    benchmark::DoNotOptimize(q_ptr);
+
     std::uint64_t sum = 0;
-    for (auto const k : queries) {
-      sum += traits::lookup_sum(m, k);
+    for (std::size_t i = 0; i < batch; ++i) {
+      sum += traits::lookup_sum(m, q_ptr[i]);
     }
     benchmark::DoNotOptimize(sum);
   }
 
-  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kLookupBatch));
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch));
 }
 
 // -----------------------------------------------------------------------------
@@ -296,17 +310,19 @@ static void BM_Erase_LargeBuckets(benchmark::State& state) {
     }
   }
 
+  std::optional<Map> m;
   for (auto _ : state) {
     state.PauseTiming();
-    Map m = base;
+    m.reset();
+    auto& map = m.emplace(base);
     state.ResumeTiming();
 
     for (std::uint64_t k = 0; k < kNumKeys; ++k) {
       for (std::size_t j = 0; j < kValuesPerKey - 1; ++j) {
-        traits::erase_front_of_key(m, k);
+        traits::erase_front_of_key(map, k);
       }
     }
-    benchmark::DoNotOptimize(m.size());
+    benchmark::DoNotOptimize(map.size());
     benchmark::ClobberMemory();
   }
 
@@ -349,13 +365,18 @@ static void BM_Build_Int64_UniqueKeys(benchmark::State& state) {
   auto const n       = static_cast<std::size_t>(state.range(0));
   auto const entries = make_unique_entries<std::int64_t>(n);
 
+  std::optional<Map> m;
   for (auto _ : state) {
-    Map m;
+    auto& map = m.emplace();
     for (auto const& [k, v] : entries) {
-      traits::emplace_kv(m, k, v);
+      traits::emplace_kv(map, k, v);
     }
-    benchmark::DoNotOptimize(m.size());
+    benchmark::DoNotOptimize(map.size());
     benchmark::ClobberMemory();
+
+    state.PauseTiming();
+    m.reset();
+    state.ResumeTiming();
   }
 
   state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
@@ -379,7 +400,10 @@ static void BM_FullScan_HighMultiplicity(benchmark::State& state) {
   }
 
   for (auto _ : state) {
-    auto const sum = traits::full_scan_sum(m);
+    auto const* m_ptr = &m;
+    benchmark::DoNotOptimize(m_ptr);
+
+    auto sum = traits::full_scan_sum(*m_ptr);
     benchmark::DoNotOptimize(sum);
   }
 

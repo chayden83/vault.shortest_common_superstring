@@ -58,9 +58,16 @@ public:
     map.clear();
     map.reserve(num_keys);
     for (const auto& k : keys) {
+      // (inserted before shuffling lookup order below)
       map.insert(k);
     }
+
+    // Shuffle lookup order to avoid artificial insertion-order heap locality
+    std::mt19937_64 lookup_rng(123);
+    std::shuffle(keys.begin(), keys.end(), lookup_rng);
+    std::shuffle(miss_keys.begin(), miss_keys.end(), lookup_rng);
   }
+
 
   void TearDown(const benchmark::State&) override
   {
@@ -94,6 +101,11 @@ public:
 
     // Build Index
     index.build(keys);
+
+    // Shuffle lookup order to match BoostFixture
+    std::mt19937_64 lookup_rng(123);
+    std::shuffle(keys.begin(), keys.end(), lookup_rng);
+    std::shuffle(miss_keys.begin(), miss_keys.end(), lookup_rng);
   }
 
   void TearDown(const benchmark::State&) override

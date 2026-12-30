@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -175,6 +176,7 @@ static void BM_Lookup(benchmark::State& state)
     results.clear();
     Operation::run(map, needles, results);
     benchmark::DoNotOptimize(results.data());
+    benchmark::ClobberMemory();
   }
 
   state.SetItemsProcessed(state.iterations() * kNumNeedles);
@@ -235,12 +237,25 @@ static void BM_Construction(benchmark::State& state)
 
   using MapType = layout_map<KeyT, int, std::less<KeyT>, LayoutPolicy>;
 
+  auto const batch = std::max<std::size_t>(1, 4096 / n);
+  std::vector<std::optional<MapType>> slots(batch);
+  std::vector<std::vector<std::pair<KeyT, int>>> inputs(batch, pairs);
+
   for (auto _ : state) {
-    auto    local_pairs = pairs; // Copy to simulate fresh input
-    MapType map(local_pairs.begin(), local_pairs.end());
-    benchmark::DoNotOptimize(map);
+    for (std::size_t b = 0; b < batch; ++b) {
+      auto& map = slots[b].emplace(inputs[b].begin(), inputs[b].end());
+      benchmark::DoNotOptimize(map);
+    }
+    benchmark::ClobberMemory();
+
+    state.PauseTiming();
+    for (std::size_t b = 0; b < batch; ++b) {
+      slots[b].reset();
+      inputs[b] = pairs;
+    }
+    state.ResumeTiming();
   }
-  state.SetItemsProcessed(state.iterations() * n);
+  state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch * n));
 }
 
 // ============================================================================
