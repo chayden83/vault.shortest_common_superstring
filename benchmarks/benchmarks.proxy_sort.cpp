@@ -145,7 +145,7 @@ static void bm_baseline_sort(benchmark::State& state) {
   auto const batch = std::max<std::size_t>(1, 4096 / n);
 
   std::vector<std::vector<std::pair<std::string_view, int>>> work(batch);
-  std::size_t perm_idx = 0;
+  std::size_t                                                perm_idx = 0;
 
   for (auto _ : state) {
     state.PauseTiming();
@@ -172,7 +172,7 @@ static void bm_proxy_e2e_sort(benchmark::State& state) {
   auto const batch = std::max<std::size_t>(1, 4096 / n);
 
   std::vector<std::vector<proxy_item>> work(batch, std::vector<proxy_item>(n));
-  std::size_t perm_idx = 0;
+  std::size_t                          perm_idx = 0;
 
   for (auto _ : state) {
     auto const base_idx = perm_idx;
@@ -200,7 +200,7 @@ static void bm_proxy_precomputed_sort(benchmark::State& state) {
   auto const batch = std::max<std::size_t>(1, 4096 / n);
 
   std::vector<std::vector<proxy_item>> work(batch);
-  std::size_t perm_idx = 0;
+  std::size_t                          perm_idx = 0;
 
   for (auto _ : state) {
     state.PauseTiming();
@@ -219,14 +219,59 @@ static void bm_proxy_precomputed_sort(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(batch * n));
 }
 
-BENCHMARK_TEMPLATE(bm_baseline_sort, entropy_kind::high)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("Baseline/HighEntropy");
-BENCHMARK_TEMPLATE(bm_proxy_e2e_sort, entropy_kind::high)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("ProxyE2E/HighEntropy");
-BENCHMARK_TEMPLATE(bm_proxy_precomputed_sort, entropy_kind::high)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("ProxyPrecomputed/HighEntropy");
+BENCHMARK_TEMPLATE(bm_baseline_sort, entropy_kind::high)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("Baseline/HighEntropy");
+BENCHMARK_TEMPLATE(bm_proxy_e2e_sort, entropy_kind::high)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("ProxyE2E/HighEntropy");
+BENCHMARK_TEMPLATE(bm_proxy_precomputed_sort, entropy_kind::high)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("ProxyPrecomputed/HighEntropy");
 
-BENCHMARK_TEMPLATE(bm_baseline_sort, entropy_kind::mixed)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("Baseline/MixedEntropy");
-BENCHMARK_TEMPLATE(bm_proxy_e2e_sort, entropy_kind::mixed)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("ProxyE2E/MixedEntropy");
-BENCHMARK_TEMPLATE(bm_proxy_precomputed_sort, entropy_kind::mixed)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("ProxyPrecomputed/MixedEntropy");
+BENCHMARK_TEMPLATE(bm_baseline_sort, entropy_kind::mixed)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("Baseline/MixedEntropy");
+BENCHMARK_TEMPLATE(bm_proxy_e2e_sort, entropy_kind::mixed)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("ProxyE2E/MixedEntropy");
+BENCHMARK_TEMPLATE(bm_proxy_precomputed_sort, entropy_kind::mixed)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("ProxyPrecomputed/MixedEntropy");
 
-BENCHMARK_TEMPLATE(bm_baseline_sort, entropy_kind::low)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("Baseline/LowEntropy");
-BENCHMARK_TEMPLATE(bm_proxy_e2e_sort, entropy_kind::low)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("ProxyE2E/LowEntropy");
-BENCHMARK_TEMPLATE(bm_proxy_precomputed_sort, entropy_kind::low)->Arg(32)->Arg(256)->Arg(4096)->Arg(65536)->Name("ProxyPrecomputed/LowEntropy");
+BENCHMARK_TEMPLATE(bm_baseline_sort, entropy_kind::low)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("Baseline/LowEntropy");
+BENCHMARK_TEMPLATE(bm_proxy_e2e_sort, entropy_kind::low)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("ProxyE2E/LowEntropy");
+BENCHMARK_TEMPLATE(bm_proxy_precomputed_sort, entropy_kind::low)
+  ->Arg(32)
+  ->Arg(256)
+  ->Arg(4096)
+  ->Arg(65536)
+  ->Name("ProxyPrecomputed/LowEntropy");

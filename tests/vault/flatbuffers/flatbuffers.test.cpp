@@ -10,11 +10,11 @@
 
 #include <vault/flatbuffers/flatbuffers.hpp>
 
-#include "flatbuffers/buffer.h"
 #include "monster_generated.h"
 #include "monster_traits.hpp"
 #include "world_generated.h"
 #include "world_traits.hpp"
+#include "flatbuffers/buffer.h"
 
 namespace {
 

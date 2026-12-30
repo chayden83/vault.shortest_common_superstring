@@ -1,7 +1,7 @@
-#include "benchmarks.map_view.hpp"
 #include <algorithm>
-#include <boost/unordered/unordered_flat_map.hpp>
 #include <random>
+#include <boost/unordered/unordered_flat_map.hpp>
+#include "benchmarks.map_view.hpp"
 
 namespace bench {
 
@@ -9,8 +9,7 @@ namespace bench {
   static auto g_container = boost::unordered_flat_map<std::string, int>{};
   static auto g_keys      = std::vector<std::string>{};
 
-  auto get_opaque_view(std::size_t count) -> view_t
-  {
+  auto get_opaque_view(std::size_t count) -> view_t {
     g_container.clear();
     g_keys.clear();
     g_container.reserve(count);
@@ -28,6 +27,8 @@ namespace bench {
     return view_t{g_container};
   }
 
-  auto get_keys() -> const std::vector<std::string>& { return g_keys; }
+  auto get_keys() -> const std::vector<std::string>& {
+    return g_keys;
+  }
 
 } // namespace bench

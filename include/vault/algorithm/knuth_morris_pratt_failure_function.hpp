@@ -23,9 +23,9 @@ namespace vault::algorithm {
    * @tparam T The container type.
    */
   template <typename T>
-  concept knuth_morris_pratt_failure_table = true
-    && std::copy_constructible<T> && std::ranges::random_access_range<T>
-    && std::integral<std::ranges::range_value_t<T>>;
+  concept knuth_morris_pratt_failure_table =
+    true && std::copy_constructible<T> && std::ranges::random_access_range<T> &&
+    std::integral<std::ranges::range_value_t<T>>;
 
   /**
    * @brief Function object for computing the Knuth-Morris-Pratt (KMP) failure
@@ -68,16 +68,14 @@ namespace vault::algorithm {
      * incremented at most N times and decremented at most N times throughout
      * the entire execution.
      */
-    template <std::forward_iterator I,
-      std::sentinel_for<I>          S,
+    template <
+      std::forward_iterator I,
+      std::sentinel_for<I>  S,
       typename Comp = std::equal_to<>,
       typename Proj = std::identity>
-      requires std::indirect_binary_predicate<Comp,
-        std::projected<I, Proj>,
-        std::projected<I, Proj>>
-    [[nodiscard]] static constexpr auto operator()(
-      I first, S last, Comp comp = {}, Proj proj = {}) -> std::vector<int>
-    {
+      requires std::indirect_binary_predicate<Comp, std::projected<I, Proj>, std::projected<I, Proj>>
+    [[nodiscard]] static constexpr auto operator()(I first, S last, Comp comp = {}, Proj proj = {})
+      -> std::vector<int> {
       auto length_of_pattern = std::ranges::distance(first, last);
 
       // The failure function is only defined for non-negative lengths.
@@ -93,22 +91,20 @@ namespace vault::algorithm {
 
       // Base case invariant: The proper prefix of a single-character string is
       // empty.
-      assert(failure_function[0] == 0
-        && "The first element of the failure table must be 0.");
+      assert(failure_function[0] == 0 && "The first element of the failure table must be 0.");
 
       auto length_of_previous_longest_prefix = 0;
 
       for (auto i = 1; i < length_of_pattern;) {
         // Invariant check: The prefix length being tested must always be less
         // than the current index.
-        assert(length_of_previous_longest_prefix < i
-          && "Candidate prefix length must be shorter than current substring.");
-        assert(length_of_previous_longest_prefix >= 0
-          && "Prefix length cannot be negative.");
+        assert(
+          length_of_previous_longest_prefix < i && "Candidate prefix length must be shorter than current substring."
+        );
+        assert(length_of_previous_longest_prefix >= 0 && "Prefix length cannot be negative.");
 
         auto&& lhs = std::invoke(proj, *std::ranges::next(first, i));
-        auto&& rhs = std::invoke(
-          proj, *std::ranges::next(first, length_of_previous_longest_prefix));
+        auto&& rhs = std::invoke(proj, *std::ranges::next(first, length_of_previous_longest_prefix));
 
         if (std::invoke(comp, lhs, rhs)) {
           // Extension found: P[i] == P[len]
@@ -116,8 +112,7 @@ namespace vault::algorithm {
         } else if (length_of_previous_longest_prefix != 0) {
           // Mismatch: Fall back to the previous longest prefix that is also a
           // suffix.
-          length_of_previous_longest_prefix =
-            failure_function[length_of_previous_longest_prefix - 1];
+          length_of_previous_longest_prefix = failure_function[length_of_previous_longest_prefix - 1];
         } else {
           // Mismatch and no previous prefix available: P[0...i] has no proper
           // prefix-suffix.
@@ -126,8 +121,9 @@ namespace vault::algorithm {
       }
 
       // Post-condition check
-      assert(std::cmp_equal(failure_function.size(), length_of_pattern)
-        && "Result size must match input pattern size.");
+      assert(
+        std::cmp_equal(failure_function.size(), length_of_pattern) && "Result size must match input pattern size."
+      );
 
       return failure_function;
     }
@@ -150,17 +146,14 @@ namespace vault::algorithm {
      *
      * @see operator()(I first, S last, Comp comp, Proj proj)
      */
-    template <std::ranges::forward_range Pattern,
-      typename Comp = std::equal_to<>,
-      typename Proj = std::identity>
-      requires std::indirect_binary_predicate<Comp,
+    template <std::ranges::forward_range Pattern, typename Comp = std::equal_to<>, typename Proj = std::identity>
+      requires std::indirect_binary_predicate<
+        Comp,
         std::projected<std::ranges::iterator_t<Pattern>, Proj>,
         std::projected<std::ranges::iterator_t<Pattern>, Proj>>
-    [[nodiscard]] static constexpr auto operator()(
-      Pattern&& pattern, Comp comp = {}, Proj proj = {}) -> std::vector<int>
-    {
-      return operator()(
-        std::ranges::begin(pattern), std::ranges::end(pattern), comp, proj);
+    [[nodiscard]] static constexpr auto operator()(Pattern&& pattern, Comp comp = {}, Proj proj = {})
+      -> std::vector<int> {
+      return operator()(std::ranges::begin(pattern), std::ranges::end(pattern), comp, proj);
     }
   } const knuth_morris_pratt_failure_function{};
 

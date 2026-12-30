@@ -1,5 +1,5 @@
-#include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/benchmark/catch_benchmark.hpp>
 
 #include <algorithm>
 #include <numeric> // for std::iota
@@ -11,17 +11,13 @@
 
 using namespace vault::containers;
 
-TEST_CASE("StaticIndex: Extensive correctness and collision tests",
-  "[static_index][extensive]")
-{
+TEST_CASE("StaticIndex: Extensive correctness and collision tests", "[static_index][extensive]") {
   std::mt19937_64 rng(999999);
 
-  SECTION("Exact Membership (String Keys)")
-  {
+  SECTION("Exact Membership (String Keys)") {
     std::vector<std::string> keys;
     for (int i = 0; i < 5000; ++i) {
-      keys.push_back(
-        std::to_string(i) + "_test_value_" + std::to_string(rng()));
+      keys.push_back(std::to_string(i) + "_test_value_" + std::to_string(rng()));
     }
 
     static_index_builder builder;
@@ -36,15 +32,13 @@ TEST_CASE("StaticIndex: Extensive correctness and collision tests",
 
     // Negative Lookups
     for (int i = 0; i < 1000; ++i) {
-      std::string missing =
-        "missing_" + std::to_string(i) + "_" + std::to_string(rng());
-      auto res = index[missing];
+      std::string missing = "missing_" + std::to_string(i) + "_" + std::to_string(rng());
+      auto        res     = index[missing];
       REQUIRE_FALSE(res.has_value());
     }
   }
 
-  SECTION("Integer Keys (Direct Byte Sequence)")
-  {
+  SECTION("Integer Keys (Direct Byte Sequence)") {
     std::vector<uint64_t> keys;
     for (uint64_t i = 0; i < 10000; ++i) {
       keys.push_back(i * 1000 + 7);
@@ -61,8 +55,7 @@ TEST_CASE("StaticIndex: Extensive correctness and collision tests",
     REQUIRE_FALSE(index[99999999ULL].has_value());
   }
 
-  SECTION("Permutation Verification (Random Shuffle)")
-  {
+  SECTION("Permutation Verification (Random Shuffle)") {
     size_t                count = 10000;
     std::vector<uint64_t> input_data(count);
     std::iota(input_data.begin(), input_data.end(), 0);
@@ -88,8 +81,7 @@ TEST_CASE("StaticIndex: Extensive correctness and collision tests",
   }
 }
 
-TEST_CASE("StaticIndex: Performance Regression Baseline", "[benchmark]")
-{
+TEST_CASE("StaticIndex: Performance Regression Baseline", "[benchmark]") {
   std::mt19937_64 rng(12345);
   size_t          count = 200'000;
 
@@ -105,8 +97,7 @@ TEST_CASE("StaticIndex: Performance Regression Baseline", "[benchmark]")
 
   std::ranges::shuffle(strings, rng);
 
-  BENCHMARK("Lookup 200k Mixed Items")
-  {
+  BENCHMARK("Lookup 200k Mixed Items") {
     size_t checksum = 0;
     for (const auto& s : strings) {
       if (index[s].has_value()) {

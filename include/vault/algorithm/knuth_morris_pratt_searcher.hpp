@@ -79,11 +79,13 @@ namespace vault::algorithm {
    * }
    * ```
    */
-  template <std::ranges::forward_range Pattern,
-    knuth_morris_pratt_failure_table   FailureTable = std::vector<int>,
-    typename Comp                                   = std::equal_to<>,
-    typename ProjPattern                            = std::identity>
-    requires std::indirect_binary_predicate<Comp,
+  template <
+    std::ranges::forward_range       Pattern,
+    knuth_morris_pratt_failure_table FailureTable = std::vector<int>,
+    typename Comp                                 = std::equal_to<>,
+    typename ProjPattern                          = std::identity>
+    requires std::indirect_binary_predicate<
+      Comp,
       std::projected<std::ranges::iterator_t<Pattern>, ProjPattern>,
       std::projected<std::ranges::iterator_t<Pattern>, ProjPattern>>
   class knuth_morris_pratt_searcher {
@@ -102,18 +104,20 @@ namespace vault::algorithm {
      * @param comp Comparison function object.
      * @param proj_pattern Projection for pattern elements.
      */
-    [[nodiscard]] constexpr knuth_morris_pratt_searcher(Pattern pattern,
-      FailureTable                                              failure_table,
-      Comp                                                      comp = {},
-      ProjPattern proj_pattern                                       = {})
-        : m_pattern{std::move(pattern)}
-        , m_failure_table{std::move(failure_table)}
-        , m_comp{std::move(comp)}
-        , m_proj_pattern{std::move(proj_pattern)}
-    {
+    [[nodiscard]] constexpr knuth_morris_pratt_searcher(
+      Pattern      pattern,
+      FailureTable failure_table,
+      Comp         comp         = {},
+      ProjPattern  proj_pattern = {}
+    )
+      : m_pattern{std::move(pattern)}
+      , m_failure_table{std::move(failure_table)}
+      , m_comp{std::move(comp)}
+      , m_proj_pattern{std::move(proj_pattern)} {
       assert(
-        std::cmp_equal(m_failure_table.size(), std::ranges::distance(m_pattern))
-        && "Failure table size must match pattern size.");
+        std::cmp_equal(m_failure_table.size(), std::ranges::distance(m_pattern)) &&
+        "Failure table size must match pattern size."
+      );
     }
 
     /**
@@ -123,16 +127,12 @@ namespace vault::algorithm {
      * @param comp Comparison function object.
      * @param proj_pattern Projection for pattern elements.
      */
-    [[nodiscard]] constexpr knuth_morris_pratt_searcher(
-      Pattern pattern, Comp comp = {}, ProjPattern proj_pattern = {})
-        : m_pattern{std::move(pattern)}
-        , m_failure_table{knuth_morris_pratt_failure_function(
-            m_pattern, comp, proj_pattern)}
-        , m_comp{std::move(comp)}
-        , m_proj_pattern{std::move(proj_pattern)}
-    {
-      assert(std::cmp_equal(
-        m_failure_table.size(), std::ranges::distance(m_pattern)));
+    [[nodiscard]] constexpr knuth_morris_pratt_searcher(Pattern pattern, Comp comp = {}, ProjPattern proj_pattern = {})
+      : m_pattern{std::move(pattern)}
+      , m_failure_table{knuth_morris_pratt_failure_function(m_pattern, comp, proj_pattern)}
+      , m_comp{std::move(comp)}
+      , m_proj_pattern{std::move(proj_pattern)} {
+      assert(std::cmp_equal(m_failure_table.size(), std::ranges::distance(m_pattern)));
     }
 
     /**
@@ -150,15 +150,12 @@ namespace vault::algorithm {
      * @return std::pair<I, I> Range defining the first occurrence of the
      * pattern. Returns {last, last} if not found.
      */
-    template <std::forward_iterator I,
-      std::sentinel_for<I>          S,
-      typename ProjText = std::identity>
-      requires std::indirect_binary_predicate<Comp,
+    template <std::forward_iterator I, std::sentinel_for<I> S, typename ProjText = std::identity>
+      requires std::indirect_binary_predicate<
+        Comp,
         std::projected<I, ProjText>,
         std::projected<std::ranges::iterator_t<Pattern>, ProjPattern>>
-    [[nodiscard]] constexpr auto operator()(
-      I first, S last, ProjText proj_text = {}) const -> std::pair<I, I>
-    {
+    [[nodiscard]] constexpr auto operator()(I first, S last, ProjText proj_text = {}) const -> std::pair<I, I> {
       if (std::ranges::empty(m_pattern)) {
         return {first, first};
       }
@@ -166,15 +163,12 @@ namespace vault::algorithm {
       auto pattern_index  = 0;
       auto pattern_first  = std::ranges::begin(m_pattern);
       auto pattern_cursor = pattern_first;
-      auto pattern_length =
-        std::ranges::distance(pattern_first, std::ranges::end(m_pattern));
+      auto pattern_length = std::ranges::distance(pattern_first, std::ranges::end(m_pattern));
 
       for (auto cursor = first; cursor != last; ++cursor) {
 
         auto check_match = [&]() {
-          return std::invoke(m_comp,
-            std::invoke(proj_text, *cursor),
-            std::invoke(m_proj_pattern, *pattern_cursor));
+          return std::invoke(m_comp, std::invoke(proj_text, *cursor), std::invoke(m_proj_pattern, *pattern_cursor));
         };
 
         // Backtrack
@@ -209,50 +203,37 @@ namespace vault::algorithm {
     /**
      * @brief Range overload for the search operator.
      */
-    template <std::ranges::forward_range Data,
-      typename ProjText = std::identity>
-      requires std::indirect_binary_predicate<Comp,
+    template <std::ranges::forward_range Data, typename ProjText = std::identity>
+      requires std::indirect_binary_predicate<
+        Comp,
         std::projected<std::ranges::iterator_t<Data>, ProjText>,
         std::projected<std::ranges::iterator_t<Pattern>, ProjPattern>>
-    [[nodiscard]] constexpr auto operator()(
-      Data&& data, ProjText proj_text = {}) const
-      -> std::pair<std::ranges::iterator_t<Data>, std::ranges::iterator_t<Data>>
-    {
-      return operator()(
-        std::ranges::begin(data), std::ranges::end(data), std::move(proj_text));
+    [[nodiscard]] constexpr auto operator()(Data&& data, ProjText proj_text = {}) const
+      -> std::pair<std::ranges::iterator_t<Data>, std::ranges::iterator_t<Data>> {
+      return operator()(std::ranges::begin(data), std::ranges::end(data), std::move(proj_text));
     }
   };
 
   // --- Deduction Guides ---
 
-  template <std::ranges::forward_range Pattern,
-    knuth_morris_pratt_failure_table   FailureTable,
+  template <
+    std::ranges::forward_range       Pattern,
+    knuth_morris_pratt_failure_table FailureTable,
     typename Comp        = std::equal_to<>,
     typename ProjPattern = std::identity>
-  knuth_morris_pratt_searcher(
-    Pattern&&, FailureTable&&, Comp = {}, ProjPattern = {})
-    -> knuth_morris_pratt_searcher<std::remove_cvref_t<Pattern>,
-      std::remove_cvref_t<FailureTable>,
-      Comp,
-      ProjPattern>;
+  knuth_morris_pratt_searcher(Pattern&&, FailureTable&&, Comp = {}, ProjPattern = {})
+    -> knuth_morris_pratt_searcher<std::remove_cvref_t<Pattern>, std::remove_cvref_t<FailureTable>, Comp, ProjPattern>;
 
-  template <std::ranges::forward_range Pattern,
-    typename Comp        = std::equal_to<>,
-    typename ProjPattern = std::identity>
+  template <std::ranges::forward_range Pattern, typename Comp = std::equal_to<>, typename ProjPattern = std::identity>
   knuth_morris_pratt_searcher(Pattern&&, Comp = {}, ProjPattern = {})
-    -> knuth_morris_pratt_searcher<std::remove_cvref_t<Pattern>,
-      std::vector<int>,
-      Comp,
-      ProjPattern>;
+    -> knuth_morris_pratt_searcher<std::remove_cvref_t<Pattern>, std::vector<int>, Comp, ProjPattern>;
 
   /**
    * @brief Helper factory to create a searcher with automatic type deduction.
    */
   constexpr inline struct make_knuth_morris_pratt_searcher_fn {
     [[nodiscard]] static constexpr auto operator()(auto&&... args)
-      -> decltype(knuth_morris_pratt_searcher{
-        std::forward<decltype(args)>(args)...})
-    {
+      -> decltype(knuth_morris_pratt_searcher{std::forward<decltype(args)>(args)...}) {
       return knuth_morris_pratt_searcher{std::forward<decltype(args)>(args)...};
     }
   } const make_knuth_morris_pratt_searcher{};

@@ -1,16 +1,15 @@
 #include "benchmarks.map_view.hpp"
 #include <algorithm>
-#include <benchmark/benchmark.h>
-#include <boost/unordered/unordered_flat_map.hpp>
 #include <memory>
 #include <random>
+#include <benchmark/benchmark.h>
+#include <boost/unordered/unordered_flat_map.hpp>
 
 /**
  * @brief Baseline: Direct access to the Boost flat map.
  * The compiler can fully inline the hash and search logic here.
  */
-static void BM_DirectAccess_Inlined(benchmark::State& state)
-{
+static void BM_DirectAccess_Inlined(benchmark::State& state) {
   const auto count = static_cast<std::size_t>(state.range(0));
 
   // We recreate a local container to allow the compiler to see the type
@@ -48,8 +47,7 @@ static void BM_DirectAccess_Inlined(benchmark::State& state)
  * @brief Overhead: Access through the type-erased map_view.
  * The view is created in a separate TU, forcing an indirect call.
  */
-static void BM_ViewAccess_Indirect(benchmark::State& state)
-{
+static void BM_ViewAccess_Indirect(benchmark::State& state) {
   const auto  count = static_cast<std::size_t>(state.range(0));
   auto        view  = bench::get_opaque_view(count);
   const auto& keys  = bench::get_keys();

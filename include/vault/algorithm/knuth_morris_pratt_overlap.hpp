@@ -66,7 +66,8 @@ namespace vault::algorithm {
      * @tparam FailureTable Type of the KMP failure table (defaults to
      * std::vector<int>).
      */
-    template <std::forward_iterator    ILHS,
+    template <
+      std::forward_iterator            ILHS,
       std::forward_iterator            IRHS,
       knuth_morris_pratt_failure_table FailureTable = std::vector<int>>
     struct result {
@@ -122,7 +123,8 @@ namespace vault::algorithm {
      * failure table).
      * @endparblock
      */
-    template <std::forward_iterator    ILHS,
+    template <
+      std::forward_iterator            ILHS,
       std::sentinel_for<ILHS>          SLHS,
       std::forward_iterator            IRHS,
       std::sentinel_for<IRHS>          SRHS,
@@ -130,18 +132,17 @@ namespace vault::algorithm {
       typename Comp    = std::equal_to<>,
       typename ProjLHS = std::identity,
       typename ProjRHS = std::identity>
-      requires std::indirect_binary_predicate<Comp,
-        std::projected<ILHS, ProjLHS>,
-        std::projected<IRHS, ProjRHS>>
-    [[nodiscard]] static constexpr auto operator()(ILHS lhs_first,
-      SLHS                                              lhs_last,
-      IRHS                                              rhs_first,
-      SRHS                                              rhs_last,
-      FailureTable&&                                    failure_table,
-      Comp                                              comp     = {},
-      ProjLHS                                           proj_lhs = {},
-      ProjRHS proj_rhs = {}) -> result<ILHS, IRHS, FailureTable>
-    {
+      requires std::indirect_binary_predicate<Comp, std::projected<ILHS, ProjLHS>, std::projected<IRHS, ProjRHS>>
+    [[nodiscard]] static constexpr auto operator()(
+      ILHS           lhs_first,
+      SLHS           lhs_last,
+      IRHS           rhs_first,
+      SRHS           rhs_last,
+      FailureTable&& failure_table,
+      Comp           comp     = {},
+      ProjLHS        proj_lhs = {},
+      ProjRHS        proj_rhs = {}
+    ) -> result<ILHS, IRHS, FailureTable> {
       auto rhs_index = std::iter_difference_t<IRHS>{0};
 
       // Note: std::ranges::distance may be O(N) for non-random-access
@@ -157,9 +158,7 @@ namespace vault::algorithm {
 
         // Helper to perform the comparison with projections
         auto check_match = [&](auto const& iter_rhs) {
-          return std::invoke(comp,
-            std::invoke(proj_lhs, *lhs_cursor),
-            std::invoke(proj_rhs, *iter_rhs));
+          return std::invoke(comp, std::invoke(proj_lhs, *lhs_cursor), std::invoke(proj_rhs, *iter_rhs));
         };
 
         // KMP State Machine Transition
@@ -167,8 +166,7 @@ namespace vault::algorithm {
           // If characters match, we stop backtracking
           // Safety check: rhs_index != rhs_length prevents dereferencing end
           // iterator
-          if (rhs_index != rhs_length
-            && check_match(std::next(rhs_first, rhs_index))) {
+          if (rhs_index != rhs_length && check_match(std::next(rhs_first, rhs_index))) {
             break;
           }
           // Backtrack using the failure table
@@ -176,21 +174,22 @@ namespace vault::algorithm {
         }
 
         // Check for match at current position
-        if (rhs_index != rhs_length
-          && check_match(std::next(rhs_first, rhs_index))) {
+        if (rhs_index != rhs_length && check_match(std::next(rhs_first, rhs_index))) {
           rhs_index++;
         }
       }
 
       // Reconstruct iterators for the result
-      return result<ILHS, IRHS, FailureTable>{rhs_index,
+      return result<ILHS, IRHS, FailureTable>{
+        rhs_index,
         // Iterator to where the overlap begins in LHS
         std::next(lhs_first, lhs_length - rhs_index),
         lhs_cursor, // Iterator to the end of LHS
         rhs_first,
         // Iterator to the end of the matched prefix in RHS
         std::next(rhs_first, rhs_index),
-        std::forward<FailureTable>(failure_table)};
+        std::forward<FailureTable>(failure_table)
+      };
     }
 
     /**
@@ -224,38 +223,30 @@ namespace vault::algorithm {
      * - **Space:** O(M) auxiliary space to store the failure table.
      * @endparblock
      */
-    template <std::forward_iterator ILHS,
-      std::sentinel_for<ILHS>       SLHS,
-      std::forward_iterator         IRHS,
-      std::sentinel_for<IRHS>       SRHS,
+    template <
+      std::forward_iterator   ILHS,
+      std::sentinel_for<ILHS> SLHS,
+      std::forward_iterator   IRHS,
+      std::sentinel_for<IRHS> SRHS,
       typename Comp    = std::equal_to<>,
       typename ProjLHS = std::identity,
       typename ProjRHS = std::identity>
-      requires std::indirect_binary_predicate<Comp,
-        std::projected<ILHS, ProjLHS>,
-        std::projected<IRHS, ProjRHS>>
-    [[nodiscard]] static constexpr auto operator()(ILHS lhs_first,
-      SLHS                                              lhs_last,
-      IRHS                                              rhs_first,
-      SRHS                                              rhs_last,
-      Comp                                              comp     = {},
-      ProjLHS                                           proj_lhs = {},
-      ProjRHS proj_rhs = {}) -> result<ILHS, IRHS>
-    {
+      requires std::indirect_binary_predicate<Comp, std::projected<ILHS, ProjLHS>, std::projected<IRHS, ProjRHS>>
+    [[nodiscard]] static constexpr auto operator()(
+      ILHS    lhs_first,
+      SLHS    lhs_last,
+      IRHS    rhs_first,
+      SRHS    rhs_last,
+      Comp    comp     = {},
+      ProjLHS proj_lhs = {},
+      ProjRHS proj_rhs = {}
+    ) -> result<ILHS, IRHS> {
       // Compute failure table for RHS using the same comparator and RHS
       // projection. Note: Forwarding 'proj_rhs' is critical for correct
       // self-matching behavior.
-      auto failure_table = knuth_morris_pratt_failure_function(
-        rhs_first, rhs_last, comp, proj_rhs);
+      auto failure_table = knuth_morris_pratt_failure_function(rhs_first, rhs_last, comp, proj_rhs);
 
-      return operator()(lhs_first,
-        lhs_last,
-        rhs_first,
-        rhs_last,
-        std::move(failure_table),
-        comp,
-        proj_lhs,
-        proj_rhs);
+      return operator()(lhs_first, lhs_last, rhs_first, rhs_last, std::move(failure_table), comp, proj_lhs, proj_rhs);
     }
 
     /**
@@ -284,32 +275,35 @@ namespace vault::algorithm {
      * - **Space:** O(1) auxiliary space.
      * @endparblock
      */
-    template <std::ranges::forward_range LHS,
-      std::ranges::forward_range         RHS,
-      knuth_morris_pratt_failure_table   FailureTable,
+    template <
+      std::ranges::forward_range       LHS,
+      std::ranges::forward_range       RHS,
+      knuth_morris_pratt_failure_table FailureTable,
       typename Comp    = std::equal_to<>,
       typename ProjLHS = std::identity,
       typename ProjRHS = std::identity>
-      requires std::indirect_binary_predicate<Comp,
+      requires std::indirect_binary_predicate<
+        Comp,
         std::projected<std::ranges::iterator_t<LHS>, ProjLHS>,
         std::projected<std::ranges::iterator_t<RHS>, ProjRHS>>
-    [[nodiscard]] static constexpr auto operator()(LHS&& lhs,
-      RHS&&                                              rhs,
-      FailureTable&&                                     failure_table,
-      Comp                                               comp     = {},
-      ProjLHS                                            proj_lhs = {},
-      ProjRHS proj_rhs = {}) -> result<std::ranges::iterator_t<LHS>,
-      std::ranges::iterator_t<RHS>,
-      FailureTable>
-    {
-      return operator()(std::ranges::begin(lhs),
+    [[nodiscard]] static constexpr auto operator()(
+      LHS&&          lhs,
+      RHS&&          rhs,
+      FailureTable&& failure_table,
+      Comp           comp     = {},
+      ProjLHS        proj_lhs = {},
+      ProjRHS        proj_rhs = {}
+    ) -> result<std::ranges::iterator_t<LHS>, std::ranges::iterator_t<RHS>, FailureTable> {
+      return operator()(
+        std::ranges::begin(lhs),
         std::ranges::end(lhs),
         std::ranges::begin(rhs),
         std::ranges::end(rhs),
         std::forward<FailureTable>(failure_table),
         comp,
         proj_lhs,
-        proj_rhs);
+        proj_rhs
+      );
     }
 
     /**
@@ -337,28 +331,28 @@ namespace vault::algorithm {
      * - **Space:** O(M) auxiliary space for failure table.
      * @endparblock
      */
-    template <std::ranges::forward_range LHS,
-      std::ranges::forward_range         RHS,
+    template <
+      std::ranges::forward_range LHS,
+      std::ranges::forward_range RHS,
       typename Comp    = std::equal_to<>,
       typename ProjLHS = std::identity,
       typename ProjRHS = std::identity>
-      requires std::indirect_binary_predicate<Comp,
+      requires std::indirect_binary_predicate<
+        Comp,
         std::projected<std::ranges::iterator_t<LHS>, ProjLHS>,
         std::projected<std::ranges::iterator_t<RHS>, ProjRHS>>
-    [[nodiscard]] static constexpr auto operator()(LHS&& lhs,
-      RHS&&                                              rhs,
-      Comp                                               comp     = {},
-      ProjLHS                                            proj_lhs = {},
-      ProjRHS                                            proj_rhs = {})
-      -> result<std::ranges::iterator_t<LHS>, std::ranges::iterator_t<RHS>>
-    {
-      return operator()(std::ranges::begin(lhs),
+    [[nodiscard]] static constexpr auto
+    operator()(LHS&& lhs, RHS&& rhs, Comp comp = {}, ProjLHS proj_lhs = {}, ProjRHS proj_rhs = {})
+      -> result<std::ranges::iterator_t<LHS>, std::ranges::iterator_t<RHS>> {
+      return operator()(
+        std::ranges::begin(lhs),
         std::ranges::end(lhs),
         std::ranges::begin(rhs),
         std::ranges::end(rhs),
         comp,
         proj_lhs,
-        proj_rhs);
+        proj_rhs
+      );
     }
 
   } const knuth_morris_pratt_overlap{};

@@ -1,19 +1,19 @@
 #ifndef FROZEN_LOCAL_SHARED_STORAGE_POLICY_HPP
 #define FROZEN_LOCAL_SHARED_STORAGE_POLICY_HPP
 
-#include "local_shared_ptr.hpp"
 #include <algorithm>
 #include <cassert>
+#include "local_shared_ptr.hpp"
 
 namespace frozen {
 
-  template <typename T> struct local_shared_storage_policy {
+  template <typename T>
+  struct local_shared_storage_policy {
     using mutable_handle_type = local_shared_ptr<T[]>;
 
     template <typename Alloc>
     [[nodiscard]]
-    static mutable_handle_type allocate(std::size_t n, const Alloc& a)
-    {
+    static mutable_handle_type allocate(std::size_t n, const Alloc& a) {
       if (n == 0) {
         return mutable_handle_type();
       }
@@ -24,9 +24,7 @@ namespace frozen {
 
     template <typename Alloc>
     [[nodiscard]]
-    static mutable_handle_type
-    copy(const mutable_handle_type& src, std::size_t n, const Alloc& a)
-    {
+    static mutable_handle_type copy(const mutable_handle_type& src, std::size_t n, const Alloc& a) {
       if (!src || n == 0) {
         return mutable_handle_type();
       }

@@ -53,7 +53,8 @@ namespace {
     auto result = std::vector<std::string>{};
     result.reserve(count);
     auto prefixes = std::vector<std::string>{
-      "https://www.google.com/search?q=", "https://api.github.com/users/", "http://example.com/item/"};
+      "https://www.google.com/search?q=", "https://api.github.com/users/", "http://example.com/item/"
+    };
     auto suffixes  = std::vector<std::string>{"&sourceid=chrome", "?v=4", "/details"};
     auto rng       = std::mt19937{42};
     auto p_dist    = std::uniform_int_distribution<std::size_t>(0, 2);
@@ -117,8 +118,10 @@ namespace {
 
   // Uses the typed dictionary template
   template <template <class...> class MapType>
-  auto build_with_map(const std::vector<std::string>&                      inputs,
-                      vault::algorithm::fsst_dictionary_base::sample_ratio ratio = {1.0}) {
+  auto build_with_map(
+    const std::vector<std::string>&                      inputs,
+    vault::algorithm::fsst_dictionary_base::sample_ratio ratio = {1.0}
+  ) {
     auto it  = inputs.begin();
     auto end = inputs.end();
 
@@ -162,9 +165,9 @@ static void BM_Construction_Map(benchmark::State& state) {
     benchmark::ClobberMemory();
 
     state.PauseTiming();
-    auto total_compressed_size = static_cast<double>(res.first.size_in_bytes())
-      + static_cast<double>(res.second.size() * sizeof(vault::algorithm::fsst_key));
-    last_ratio = static_cast<double>(raw_bytes) / total_compressed_size;
+    auto total_compressed_size = static_cast<double>(res.first.size_in_bytes()) +
+                                 static_cast<double>(res.second.size() * sizeof(vault::algorithm::fsst_key));
+    last_ratio                 = static_cast<double>(raw_bytes) / total_compressed_size;
     built.reset();
     state.ResumeTiming();
   }
@@ -230,9 +233,9 @@ static void BM_SamplingRatio(benchmark::State& state) {
     benchmark::ClobberMemory();
 
     state.PauseTiming();
-    auto total_compressed_size = static_cast<double>(res.first.size_in_bytes())
-      + static_cast<double>(res.second.size() * sizeof(vault::algorithm::fsst_key));
-    last_ratio = static_cast<double>(raw_bytes) / total_compressed_size;
+    auto total_compressed_size = static_cast<double>(res.first.size_in_bytes()) +
+                                 static_cast<double>(res.second.size() * sizeof(vault::algorithm::fsst_key));
+    last_ratio                 = static_cast<double>(raw_bytes) / total_compressed_size;
     built.reset();
     state.ResumeTiming();
   }

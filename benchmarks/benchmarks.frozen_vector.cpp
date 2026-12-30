@@ -35,7 +35,7 @@ static void run_batched_copy(benchmark::State& state, VecT const& src, std::size
   // Batch copies so destructor teardown under PauseTiming() is amortized across
   // enough work to avoid per-iteration timer overhead.
   constexpr std::size_t kCopyBatch = 1024;
-  auto const batch = std::is_same_v<VecT, StdVec> ? std::max<std::size_t>(1, 16384 / n) : kCopyBatch;
+  auto const            batch      = std::is_same_v<VecT, StdVec> ? std::max<std::size_t>(1, 16384 / n) : kCopyBatch;
   std::vector<std::optional<VecT>> copies(batch);
 
   for (auto _ : state) {
@@ -56,20 +56,20 @@ static void run_batched_copy(benchmark::State& state, VecT const& src, std::size
 
 static void BM_StdVector_Copy(benchmark::State& state) {
   auto const n = static_cast<std::size_t>(state.range(0));
-  StdVec src(n);
+  StdVec     src(n);
   run_batched_copy(state, src, n);
 }
 
 static void BM_AtomicShared_Copy(benchmark::State& state) {
   auto const n = static_cast<std::size_t>(state.range(0));
-  AtomicVec builder(n);
-  auto      src = std::move(builder).freeze();
+  AtomicVec  builder(n);
+  auto       src = std::move(builder).freeze();
   run_batched_copy(state, src, n);
 }
 
 static void BM_LocalShared_Copy(benchmark::State& state) {
   auto const n = static_cast<std::size_t>(state.range(0));
-  LocalVec builder(n);
+  LocalVec   builder(n);
   // Explicitly freeze to local const handle
   auto src = std::move(builder).freeze<local_shared_ptr<const int[]>>();
   run_batched_copy(state, src, n);
@@ -81,8 +81,8 @@ static void BM_LocalShared_Copy(benchmark::State& state) {
 
 template <typename VecT>
 static void run_batched_construct(benchmark::State& state) {
-  auto const n     = static_cast<std::size_t>(state.range(0));
-  auto const batch = std::max<std::size_t>(1, 16384 / n);
+  auto const                       n     = static_cast<std::size_t>(state.range(0));
+  auto const                       batch = std::max<std::size_t>(1, 16384 / n);
   std::vector<std::optional<VecT>> slots(batch);
 
   for (auto _ : state) {
@@ -124,7 +124,8 @@ static void BM_LocalShared_Construct(benchmark::State& state) {
 // serialization.
 // ============================================================================
 
-template <typename VectorType> static void BM_InterleavedWork(benchmark::State& state) {
+template <typename VectorType>
+static void BM_InterleavedWork(benchmark::State& state) {
   size_t     N = 1000; // Small vector to keep data in cache
   VectorType builder(N);
   auto       src = std::move(builder).freeze();
@@ -139,10 +140,22 @@ template <typename VectorType> static void BM_InterleavedWork(benchmark::State& 
     int a3 = seed + 3;
 
     // Block 1: 4 independent accumulator chains (genuine ILP)
-    a0 += 3; a1 += 5; a2 += 7; a3 += 11;
-    a0 ^= (a0 << 1); a1 ^= (a1 << 1); a2 ^= (a2 << 1); a3 ^= (a3 << 1);
-    a0 += 13; a1 += 17; a2 += 19; a3 += 23;
-    a0 ^= (a0 >> 1); a1 ^= (a1 >> 1); a2 ^= (a2 >> 1); a3 ^= (a3 >> 1);
+    a0 += 3;
+    a1 += 5;
+    a2 += 7;
+    a3 += 11;
+    a0 ^= (a0 << 1);
+    a1 ^= (a1 << 1);
+    a2 ^= (a2 << 1);
+    a3 ^= (a3 << 1);
+    a0 += 13;
+    a1 += 17;
+    a2 += 19;
+    a3 += 23;
+    a0 ^= (a0 >> 1);
+    a1 ^= (a1 >> 1);
+    a2 ^= (a2 >> 1);
+    a3 ^= (a3 >> 1);
 
     // INTERFERENCE: Copy the vector
     // Atomic: Acts as a fence. Stops the math pipeline.
@@ -150,10 +163,22 @@ template <typename VectorType> static void BM_InterleavedWork(benchmark::State& 
     auto copy = src;
 
     // Block 2: 4 independent accumulator chains
-    a0 += 29; a1 += 31; a2 += 37; a3 += 41;
-    a0 ^= (a0 << 2); a1 ^= (a1 << 2); a2 ^= (a2 << 2); a3 ^= (a3 << 2);
-    a0 += 43; a1 += 47; a2 += 53; a3 += 59;
-    a0 ^= (a0 >> 2); a1 ^= (a1 >> 2); a2 ^= (a2 >> 2); a3 ^= (a3 >> 2);
+    a0 += 29;
+    a1 += 31;
+    a2 += 37;
+    a3 += 41;
+    a0 ^= (a0 << 2);
+    a1 ^= (a1 << 2);
+    a2 ^= (a2 << 2);
+    a3 ^= (a3 << 2);
+    a0 += 43;
+    a1 += 47;
+    a2 += 53;
+    a3 += 59;
+    a0 ^= (a0 >> 2);
+    a1 ^= (a1 >> 2);
+    a2 ^= (a2 >> 2);
+    a3 ^= (a3 >> 2);
 
     int total = a0 + a1 + a2 + a3;
     benchmark::DoNotOptimize(total);

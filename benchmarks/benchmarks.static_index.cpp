@@ -1,19 +1,18 @@
 #include <algorithm>
-#include <benchmark/benchmark.h>
-#include <boost/unordered/unordered_flat_set.hpp>
 #include <cstring>
 #include <memory>
 #include <random>
 #include <string>
-#include <vault/static_index/static_index.hpp>
 #include <vector>
+#include <benchmark/benchmark.h>
+#include <boost/unordered/unordered_flat_set.hpp>
+#include <vault/static_index/static_index.hpp>
 
 // Configuration
 static const size_t key_len = 16;
 
 // Helper: Generate random keys
-std::vector<std::string> generate_keys(size_t count)
-{
+std::vector<std::string> generate_keys(size_t count) {
   std::vector<std::string> keys;
   keys.reserve(count);
 
@@ -41,8 +40,7 @@ public:
   std::vector<std::string>               keys;
   std::vector<std::string>               miss_keys;
 
-  void SetUp(const benchmark::State& state) override
-  {
+  void SetUp(const benchmark::State& state) override {
     size_t num_keys = state.range(0);
     keys            = generate_keys(num_keys);
 
@@ -68,9 +66,7 @@ public:
     std::shuffle(miss_keys.begin(), miss_keys.end(), lookup_rng);
   }
 
-
-  void TearDown(const benchmark::State&) override
-  {
+  void TearDown(const benchmark::State&) override {
     map.clear();
     keys.clear();
     miss_keys.clear();
@@ -86,8 +82,7 @@ public:
   std::vector<std::string>        keys;
   std::vector<std::string>        miss_keys;
 
-  void SetUp(const benchmark::State& state) override
-  {
+  void SetUp(const benchmark::State& state) override {
     size_t num_keys = state.range(0);
     keys            = generate_keys(num_keys);
 
@@ -108,8 +103,7 @@ public:
     std::shuffle(miss_keys.begin(), miss_keys.end(), lookup_rng);
   }
 
-  void TearDown(const benchmark::State&) override
-  {
+  void TearDown(const benchmark::State&) override {
     // static_index destructor cleans up huge pages automatically
     keys.clear();
     miss_keys.clear();
@@ -120,8 +114,7 @@ public:
 // Benchmarks
 // -----------------------------------------------------------------------------
 
-BENCHMARK_DEFINE_F(BoostFixture, Lookup)(benchmark::State& state)
-{
+BENCHMARK_DEFINE_F(BoostFixture, Lookup)(benchmark::State& state) {
   size_t num_keys = keys.size();
   size_t i        = 0;
   for (auto _ : state) {
@@ -131,8 +124,7 @@ BENCHMARK_DEFINE_F(BoostFixture, Lookup)(benchmark::State& state)
   state.SetLabel("Hit Rate: 100%");
 }
 
-BENCHMARK_DEFINE_F(BoostFixture, Miss)(benchmark::State& state)
-{
+BENCHMARK_DEFINE_F(BoostFixture, Miss)(benchmark::State& state) {
   size_t num_keys = keys.size();
   size_t i        = 0;
   for (auto _ : state) {
@@ -142,8 +134,7 @@ BENCHMARK_DEFINE_F(BoostFixture, Miss)(benchmark::State& state)
   state.SetLabel("Hit Rate: 0%");
 }
 
-BENCHMARK_DEFINE_F(StaticIndexFixture, Lookup)(benchmark::State& state)
-{
+BENCHMARK_DEFINE_F(StaticIndexFixture, Lookup)(benchmark::State& state) {
   size_t num_keys = keys.size();
   size_t i        = 0;
   for (auto _ : state) {
@@ -153,8 +144,7 @@ BENCHMARK_DEFINE_F(StaticIndexFixture, Lookup)(benchmark::State& state)
   state.SetLabel("Hit Rate: 100%");
 }
 
-BENCHMARK_DEFINE_F(StaticIndexFixture, Miss)(benchmark::State& state)
-{
+BENCHMARK_DEFINE_F(StaticIndexFixture, Miss)(benchmark::State& state) {
   size_t num_keys = keys.size();
   size_t i        = 0;
   for (auto _ : state) {
@@ -168,20 +158,14 @@ BENCHMARK_DEFINE_F(StaticIndexFixture, Miss)(benchmark::State& state)
 // Registration
 // -----------------------------------------------------------------------------
 
-BENCHMARK_REGISTER_F(BoostFixture, Lookup)
-  ->RangeMultiplier(8)
-  ->Range(1 << 16, 1 << 24)
-  ->Unit(benchmark::kNanosecond);
+BENCHMARK_REGISTER_F(BoostFixture, Lookup)->RangeMultiplier(8)->Range(1 << 16, 1 << 24)->Unit(benchmark::kNanosecond);
 
 BENCHMARK_REGISTER_F(StaticIndexFixture, Lookup)
   ->RangeMultiplier(8)
   ->Range(1 << 16, 1 << 24)
   ->Unit(benchmark::kNanosecond);
 
-BENCHMARK_REGISTER_F(BoostFixture, Miss)
-  ->RangeMultiplier(8)
-  ->Range(1 << 16, 1 << 24)
-  ->Unit(benchmark::kNanosecond);
+BENCHMARK_REGISTER_F(BoostFixture, Miss)->RangeMultiplier(8)->Range(1 << 16, 1 << 24)->Unit(benchmark::kNanosecond);
 
 BENCHMARK_REGISTER_F(StaticIndexFixture, Miss)
   ->RangeMultiplier(8)

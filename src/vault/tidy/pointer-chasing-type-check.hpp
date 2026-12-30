@@ -38,4 +38,3 @@ namespace custom_tidy_checks {
   };
 
 } // namespace custom_tidy_checks
-

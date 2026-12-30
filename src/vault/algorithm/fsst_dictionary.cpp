@@ -34,27 +34,21 @@ namespace vault::algorithm {
 
     // --- Internal Helpers ---
 
-    auto create_pointer_key(std::size_t offset, std::size_t length) -> fsst_key
-    {
+    auto create_pointer_key(std::size_t offset, std::size_t length) -> fsst_key {
       if (length > kMaxPointerLength) {
         throw std::length_error("fsst_key: string exceeds 8MB limit");
       }
-      auto const payload =
-        (static_cast<std::uint64_t>(length) << kPointerLenShift)
-        | (offset & kPointerOffsetMask);
+      auto const payload = (static_cast<std::uint64_t>(length) << kPointerLenShift) | (offset & kPointerOffsetMask);
 
       assert((payload & (1ULL << kInlineFlagShift)) == 0);
       return fsst_key{payload};
     }
 
-    auto key_is_inline_raw(fsst_key k) -> bool
-    {
+    auto key_is_inline_raw(fsst_key k) -> bool {
       return (k.value >> kInlineFlagShift) & 1;
     }
 
-    auto extract_inline_into(fsst_key k, void* dst, std::size_t capacity)
-      -> std::ptrdiff_t
-    {
+    auto extract_inline_into(fsst_key k, void* dst, std::size_t capacity) -> std::ptrdiff_t {
       auto const len = (k.value >> kInlineLenShift) & kInlineLenMask;
       assert(len <= kMaxInlineLength);
 
@@ -69,17 +63,14 @@ namespace vault::algorithm {
       return static_cast<std::ptrdiff_t>(len);
     }
 
-    auto decode_pointer_key(fsst_key k) -> std::pair<std::size_t, std::size_t>
-    {
+    auto decode_pointer_key(fsst_key k) -> std::pair<std::size_t, std::size_t> {
       auto const len = (k.value >> kPointerLenShift) & kPointerLenMask;
       auto const off = k.value & kPointerOffsetMask;
       return {off, len};
     }
 
     template <typename Func>
-    auto buffered_build_adapter(
-      fsst_dictionary_base::RValueGenerator gen, Func&& func)
-    {
+    auto buffered_build_adapter(fsst_dictionary_base::RValueGenerator gen, Func&& func) {
       auto stable_buffer = std::deque<std::string>{};
 
       auto view_gen = [&]() mutable -> std::optional<std::string_view> {
@@ -98,21 +89,18 @@ namespace vault::algorithm {
 
   // --- Public Helper Implementations ---
 
-  bool fsst_dictionary_base::is_inline_candidate(std::string_view s) noexcept
-  {
+  bool fsst_dictionary_base::is_inline_candidate(std::string_view s) noexcept {
     return s.size() <= kMaxInlineLength;
   }
 
-  fsst_key fsst_dictionary_base::make_inline_key(std::string_view s)
-  {
+  fsst_key fsst_dictionary_base::make_inline_key(std::string_view s) {
     if (s.size() > kMaxInlineLength) {
       throw std::length_error("fsst_key: inline string too long");
     }
 
     auto payload = std::uint64_t{0};
     for (auto i = std::size_t{0}; i < s.size(); ++i) {
-      payload |= (static_cast<std::uint64_t>(static_cast<unsigned char>(s[i]))
-        << (i * 8));
+      payload |= (static_cast<std::uint64_t>(static_cast<unsigned char>(s[i])) << (i * 8));
     }
     payload |= (static_cast<std::uint64_t>(s.size()) << kInlineLenShift);
     payload |= (1ULL << kInlineFlagShift);
@@ -126,40 +114,34 @@ namespace vault::algorithm {
     std::vector<unsigned char> data_blob;
     fsst_decoder_t             decoder;
 
-    impl() { std::memset(&decoder, 0, sizeof(decoder)); }
+    impl() {
+      std::memset(&decoder, 0, sizeof(decoder));
+    }
   };
 
   fsst_dictionary_base::fsst_dictionary_base()
-      : p_impl(std::make_shared<impl const>())
-  {}
+    : p_impl(std::make_shared<impl const>()) {}
 
   fsst_dictionary_base::~fsst_dictionary_base() = default;
 
-  fsst_dictionary_base::fsst_dictionary_base(
-    std::shared_ptr<impl const> implementation)
-      : p_impl(std::move(implementation))
-  {}
+  fsst_dictionary_base::fsst_dictionary_base(std::shared_ptr<impl const> implementation)
+    : p_impl(std::move(implementation)) {}
 
-  bool fsst_dictionary_base::empty() const
-  {
+  bool fsst_dictionary_base::empty() const {
     return !p_impl || p_impl->data_blob.empty();
   }
 
-  std::size_t fsst_dictionary_base::size_in_bytes() const
-  {
+  std::size_t fsst_dictionary_base::size_in_bytes() const {
     return p_impl ? p_impl->data_blob.size() : 0;
   }
 
   // --- Private Helpers for Friends ---
 
-  auto fsst_dictionary_base::is_inline_key_internal(fsst_key k) const -> bool
-  {
+  auto fsst_dictionary_base::is_inline_key_internal(fsst_key k) const -> bool {
     return key_is_inline_raw(k);
   }
 
-  auto fsst_dictionary_base::get_conservative_length(fsst_key k) const
-    -> std::size_t
-  {
+  auto fsst_dictionary_base::get_conservative_length(fsst_key k) const -> std::size_t {
     if (key_is_inline_raw(k)) {
       return (k.value >> kInlineLenShift) & kInlineLenMask;
     }
@@ -167,9 +149,7 @@ namespace vault::algorithm {
     return std::max(std::size_t{64}, length * 5);
   }
 
-  auto fsst_dictionary_base::decompress_into(
-    fsst_key k, void* dst, std::size_t capacity) const -> std::ptrdiff_t
-  {
+  auto fsst_dictionary_base::decompress_into(fsst_key k, void* dst, std::size_t capacity) const -> std::ptrdiff_t {
     if (key_is_inline_raw(k)) {
       return extract_inline_into(k, dst, capacity);
     }
@@ -185,24 +165,25 @@ namespace vault::algorithm {
 
     auto const* compressed_ptr = p_impl->data_blob.data() + offset;
 
-    auto const actual_size =
-      fsst_decompress(const_cast<fsst_decoder_t*>(&p_impl->decoder),
-        length,
-        const_cast<unsigned char*>(compressed_ptr),
-        capacity,
-        static_cast<unsigned char*>(dst));
+    auto const actual_size = fsst_decompress(
+      const_cast<fsst_decoder_t*>(&p_impl->decoder),
+      length,
+      const_cast<unsigned char*>(compressed_ptr),
+      capacity,
+      static_cast<unsigned char*>(dst)
+    );
 
     return static_cast<std::ptrdiff_t>(actual_size);
   }
 
   // --- Core FSST Compression ---
 
-  auto fsst_dictionary_base::compress_core(std::size_t count,
-    std::size_t*                                       lens,
-    unsigned char const**                              ptrs,
-    float                                              sample_ratio)
-    -> std::pair<std::shared_ptr<impl>, std::vector<fsst_key>>
-  {
+  auto fsst_dictionary_base::compress_core(
+    std::size_t           count,
+    std::size_t*          lens,
+    unsigned char const** ptrs,
+    float                 sample_ratio
+  ) -> std::pair<std::shared_ptr<impl>, std::vector<fsst_key>> {
     if (sample_ratio <= 0.0f || sample_ratio > 1.0f) {
       throw std::invalid_argument("sample_ratio must be in (0, 1]");
     }
@@ -210,10 +191,9 @@ namespace vault::algorithm {
       return {std::make_shared<fsst_dictionary_base::impl>(), {}};
     }
 
-    auto* encoder = static_cast<fsst_encoder_t*>(nullptr);
-    auto  target_samples =
-      static_cast<std::size_t>(std::ceil(count * sample_ratio));
-    target_samples = std::max(target_samples, std::size_t{1024});
+    auto* encoder        = static_cast<fsst_encoder_t*>(nullptr);
+    auto  target_samples = static_cast<std::size_t>(std::ceil(count * sample_ratio));
+    target_samples       = std::max(target_samples, std::size_t{1024});
 
     if (target_samples >= count) {
       encoder = fsst_create(count, lens, ptrs, 0);
@@ -225,11 +205,7 @@ namespace vault::algorithm {
       sampled_indices.resize(target_samples);
 
       auto rng = std::mt19937{std::random_device{}()};
-      std::sample(indices.begin(),
-        indices.end(),
-        sampled_indices.begin(),
-        target_samples,
-        rng);
+      std::sample(indices.begin(), indices.end(), sampled_indices.begin(), target_samples, rng);
 
       auto training_ptrs = std::vector<unsigned char const*>{};
       auto training_lens = std::vector<std::size_t>{};
@@ -240,8 +216,7 @@ namespace vault::algorithm {
         training_ptrs.push_back(ptrs[idx]);
         training_lens.push_back(lens[idx]);
       }
-      encoder = fsst_create(
-        target_samples, training_lens.data(), training_ptrs.data(), 0);
+      encoder = fsst_create(target_samples, training_lens.data(), training_ptrs.data(), 0);
     }
 
     if (!encoder) {
@@ -266,11 +241,10 @@ namespace vault::algorithm {
     auto keys = std::vector<fsst_key>{};
     keys.reserve(count);
 
-    auto const buffer_req = 2 * max_len + 16;
-    auto aligned_buf = std::vector<unsigned long long>((buffer_req + 7) / 8);
-    unsigned char* comp_buf_ptr =
-      reinterpret_cast<unsigned char*>(aligned_buf.data());
-    auto const comp_buf_len = aligned_buf.size() * 8;
+    auto const     buffer_req   = 2 * max_len + 16;
+    auto           aligned_buf  = std::vector<unsigned long long>((buffer_req + 7) / 8);
+    unsigned char* comp_buf_ptr = reinterpret_cast<unsigned char*>(aligned_buf.data());
+    auto const     comp_buf_len = aligned_buf.size() * 8;
 
     for (auto i = std::size_t{0}; i < count; ++i) {
       if (impl_ptr->data_blob.size() >= kMaxPointerOffset) {
@@ -283,14 +257,7 @@ namespace vault::algorithm {
       auto  dst_len = std::size_t{0};
       auto* dst_ptr = static_cast<unsigned char*>(nullptr);
 
-      fsst_compress(encoder,
-        1,
-        &src_len,
-        &src_ptr,
-        comp_buf_len,
-        comp_buf_ptr,
-        &dst_len,
-        &dst_ptr);
+      fsst_compress(encoder, 1, &src_len, &src_ptr, comp_buf_len, comp_buf_ptr, &dst_len, &dst_ptr);
 
       if (dst_len > kMaxPointerLength) {
         fsst_destroy(encoder);
@@ -299,8 +266,7 @@ namespace vault::algorithm {
 
       auto const offset = impl_ptr->data_blob.size();
 
-      impl_ptr->data_blob.insert(
-        impl_ptr->data_blob.end(), comp_buf_ptr, comp_buf_ptr + dst_len);
+      impl_ptr->data_blob.insert(impl_ptr->data_blob.end(), comp_buf_ptr, comp_buf_ptr + dst_len);
 
       keys.push_back(create_pointer_key(offset, dst_len));
     }
@@ -313,11 +279,12 @@ namespace vault::algorithm {
 
   // --- Factories: View-Based (Zero Copy) ---
 
-  auto fsst_dictionary_base::build(Generator gen,
-    Deduplicator                             dedup,
-    std::function<void(fsst_key)>            emit_key,
-    sample_ratio                             ratio) -> fsst_dictionary_base
-  {
+  auto fsst_dictionary_base::build(
+    Generator                     gen,
+    Deduplicator                  dedup,
+    std::function<void(fsst_key)> emit_key,
+    sample_ratio                  ratio
+  ) -> fsst_dictionary_base {
     auto instructions     = std::vector<std::uint64_t>{};
     auto compression_ptrs = std::vector<unsigned char const*>{};
     auto compression_lens = std::vector<std::size_t>{};
@@ -340,18 +307,15 @@ namespace vault::algorithm {
           if (sv.size() > kMaxPointerLength) {
             throw std::length_error("String too large");
           }
-          compression_ptrs.push_back(
-            reinterpret_cast<unsigned char const*>(sv.data()));
+          compression_ptrs.push_back(reinterpret_cast<unsigned char const*>(sv.data()));
           compression_lens.push_back(sv.size());
         }
         instructions.push_back(idx);
       }
     }
 
-    auto [impl_ptr, large_keys] = compress_core(compression_ptrs.size(),
-      compression_lens.data(),
-      compression_ptrs.data(),
-      ratio.value);
+    auto [impl_ptr, large_keys] =
+      compress_core(compression_ptrs.size(), compression_lens.data(), compression_ptrs.data(), ratio.value);
 
     auto result_dict = fsst_dictionary_base(std::move(impl_ptr));
 
@@ -366,10 +330,9 @@ namespace vault::algorithm {
     return result_dict;
   }
 
-  auto fsst_dictionary_base::build_from_unique(
-    Generator gen, std::function<void(fsst_key)> emit_key, sample_ratio ratio)
-    -> fsst_dictionary_base
-  {
+  auto
+  fsst_dictionary_base::build_from_unique(Generator gen, std::function<void(fsst_key)> emit_key, sample_ratio ratio)
+    -> fsst_dictionary_base {
     auto instructions     = std::vector<std::uint64_t>{};
     auto compression_ptrs = std::vector<unsigned char const*>{};
     auto compression_lens = std::vector<std::size_t>{};
@@ -390,18 +353,15 @@ namespace vault::algorithm {
         if (sv.size() > kMaxPointerLength) {
           throw std::length_error("String too large");
         }
-        compression_ptrs.push_back(
-          reinterpret_cast<unsigned char const*>(sv.data()));
+        compression_ptrs.push_back(reinterpret_cast<unsigned char const*>(sv.data()));
         compression_lens.push_back(sv.size());
 
         instructions.push_back(current_ptr_idx++);
       }
     }
 
-    auto [impl_ptr, large_keys] = compress_core(compression_ptrs.size(),
-      compression_lens.data(),
-      compression_ptrs.data(),
-      ratio.value);
+    auto [impl_ptr, large_keys] =
+      compress_core(compression_ptrs.size(), compression_lens.data(), compression_ptrs.data(), ratio.value);
 
     auto result_dict = fsst_dictionary_base(std::move(impl_ptr));
 
@@ -418,21 +378,22 @@ namespace vault::algorithm {
 
   // --- Factories: R-Value Based (Stable Buffer) ---
 
-  auto fsst_dictionary_base::build(RValueGenerator gen,
-    Deduplicator                                   dedup,
-    std::function<void(fsst_key)>                  emit_key,
-    sample_ratio ratio) -> fsst_dictionary_base
-  {
+  auto fsst_dictionary_base::build(
+    RValueGenerator               gen,
+    Deduplicator                  dedup,
+    std::function<void(fsst_key)> emit_key,
+    sample_ratio                  ratio
+  ) -> fsst_dictionary_base {
     return buffered_build_adapter(std::move(gen), [&](Generator view_gen) {
-      return build(
-        std::move(view_gen), std::move(dedup), std::move(emit_key), ratio);
+      return build(std::move(view_gen), std::move(dedup), std::move(emit_key), ratio);
     });
   }
 
-  auto fsst_dictionary_base::build_from_unique(RValueGenerator gen,
-    std::function<void(fsst_key)>                              emit_key,
-    sample_ratio ratio) -> fsst_dictionary_base
-  {
+  auto fsst_dictionary_base::build_from_unique(
+    RValueGenerator               gen,
+    std::function<void(fsst_key)> emit_key,
+    sample_ratio                  ratio
+  ) -> fsst_dictionary_base {
     return buffered_build_adapter(std::move(gen), [&](Generator view_gen) {
       return build_from_unique(std::move(view_gen), std::move(emit_key), ratio);
     });
@@ -440,44 +401,31 @@ namespace vault::algorithm {
 
   // --- Convenience Overloads (View) ---
 
-  auto fsst_dictionary_base::build(
-    Generator gen, Deduplicator dedup, sample_ratio ratio)
-    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>>
-  {
+  auto fsst_dictionary_base::build(Generator gen, Deduplicator dedup, sample_ratio ratio)
+    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>> {
     auto keys = std::vector<fsst_key>{};
-    auto dict = build(
-      std::move(gen),
-      std::move(dedup),
-      [&keys](fsst_key k) { keys.push_back(k); },
-      ratio);
+    auto dict = build(std::move(gen), std::move(dedup), [&keys](fsst_key k) { keys.push_back(k); }, ratio);
     return {std::move(dict), std::move(keys)};
   }
 
-  auto fsst_dictionary_base::build_from_unique(
-    Generator gen, sample_ratio ratio)
-    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>>
-  {
+  auto fsst_dictionary_base::build_from_unique(Generator gen, sample_ratio ratio)
+    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>> {
     auto keys = std::vector<fsst_key>{};
-    auto dict = build_from_unique(
-      std::move(gen), [&keys](fsst_key k) { keys.push_back(k); }, ratio);
+    auto dict = build_from_unique(std::move(gen), [&keys](fsst_key k) { keys.push_back(k); }, ratio);
     return {std::move(dict), std::move(keys)};
   }
 
   // --- Convenience Overloads (R-Value) ---
 
-  auto fsst_dictionary_base::build(
-    RValueGenerator gen, Deduplicator dedup, sample_ratio ratio)
-    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>>
-  {
+  auto fsst_dictionary_base::build(RValueGenerator gen, Deduplicator dedup, sample_ratio ratio)
+    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>> {
     return buffered_build_adapter(std::move(gen), [&](Generator view_gen) {
       return build(std::move(view_gen), std::move(dedup), ratio);
     });
   }
 
-  auto fsst_dictionary_base::build_from_unique(
-    RValueGenerator gen, sample_ratio ratio)
-    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>>
-  {
+  auto fsst_dictionary_base::build_from_unique(RValueGenerator gen, sample_ratio ratio)
+    -> std::pair<fsst_dictionary_base, std::vector<fsst_key>> {
     return buffered_build_adapter(std::move(gen), [&](Generator view_gen) {
       return build_from_unique(std::move(view_gen), ratio);
     });

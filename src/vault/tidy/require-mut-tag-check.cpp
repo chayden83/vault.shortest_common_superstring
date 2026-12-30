@@ -123,8 +123,9 @@ namespace custom_tidy_checks {
           }
 
           if (auto const* spec = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record)) {
-            if (auto const* template_decl =
-                  static_cast<clang::ClassTemplateDecl const*>(spec->getSpecializedTemplate())) {
+            if (
+              auto const* template_decl = static_cast<clang::ClassTemplateDecl const*>(spec->getSpecializedTemplate())
+            ) {
               auto const template_name = template_decl->getQualifiedNameAsString();
               if (std::ranges::find(exempted_types_, template_name) != exempted_types_.end()) {
                 return true;

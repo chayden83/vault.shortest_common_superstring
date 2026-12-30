@@ -22,9 +22,10 @@ using ValueType = size_t; // Simple type to measure container overhead specifica
 // 1. Pure Append Benchmark (Push Back)
 // -----------------------------------------------------------------------------
 
-template <typename Container> static void BM_PushBack(benchmark::State& state) {
-  auto const n     = static_cast<std::size_t>(state.range(0));
-  auto const batch = std::max<std::size_t>(1, 16384 / n);
+template <typename Container>
+static void BM_PushBack(benchmark::State& state) {
+  auto const                            n     = static_cast<std::size_t>(state.range(0));
+  auto const                            batch = std::max<std::size_t>(1, 16384 / n);
   std::vector<std::optional<Container>> slots(batch);
 
   for (auto _ : state) {
@@ -60,7 +61,8 @@ BENCHMARK_TEMPLATE(BM_PushBack, std::vector<ValueType>)->RangeMultiplier(8)->Ran
 // 2. Pure Random Access Benchmark
 // -----------------------------------------------------------------------------
 
-template <typename Container> static void BM_RandomAccess(benchmark::State& state) {
+template <typename Container>
+static void BM_RandomAccess(benchmark::State& state) {
   // Setup container
   auto const n = static_cast<std::size_t>(state.range(0));
   Container  c;
@@ -69,8 +71,8 @@ template <typename Container> static void BM_RandomAccess(benchmark::State& stat
   }
 
   // Power-of-two index table scaled with N so large containers exercise L2/L3/DRAM
-  auto const table_size = std::min<std::size_t>(n, 65536);
-  auto const mask       = table_size - 1;
+  auto const                                 table_size = std::min<std::size_t>(n, 65536);
+  auto const                                 mask       = table_size - 1;
   std::vector<std::size_t>                   indices(table_size);
   std::mt19937_64                            rng(12345);
   std::uniform_int_distribution<std::size_t> dist(0, n - 1);
@@ -111,12 +113,13 @@ BENCHMARK_TEMPLATE(BM_RandomAccess, std::vector<ValueType>)->Range(1 << 10, 1 <<
 //         0 = All Writes. 100 = All Reads.
 // -----------------------------------------------------------------------------
 
-template <typename Container> static void BM_MixedReadWrite(benchmark::State& state) {
+template <typename Container>
+static void BM_MixedReadWrite(benchmark::State& state) {
   auto const max_size        = static_cast<std::size_t>(state.range(0));
   auto const read_percentage = state.range(1);
 
   constexpr std::size_t kInitialSize = 1000;
-  Container base;
+  Container             base;
   for (std::size_t i = 0; i < kInitialSize; ++i) {
     base.push_back(static_cast<ValueType>(i));
   }
@@ -125,6 +128,7 @@ template <typename Container> static void BM_MixedReadWrite(benchmark::State& st
     std::size_t idx;
     bool        is_read;
   };
+
   std::vector<Op> ops(max_size);
 
   std::mt19937_64                     rng(12345);
@@ -187,11 +191,12 @@ using PmrSegmentedVector = segmented_vector<size_t, std::pmr::polymorphic_alloca
 using PmrVector          = std::pmr::vector<size_t>;
 using PmrDeque           = std::pmr::deque<size_t>;
 
-template <typename PmrContainer> static void BM_PushBack_Monotonic(benchmark::State& state) {
+template <typename PmrContainer>
+static void BM_PushBack_Monotonic(benchmark::State& state) {
   auto const n = static_cast<std::size_t>(state.range(0));
 
   // Large enough to hold N elements + geometric/spine growth overhead without upstream allocation.
-  auto const buffer_size = (n * sizeof(size_t)) * 4 + 8192;
+  auto const             buffer_size = (n * sizeof(size_t)) * 4 + 8192;
   std::vector<std::byte> buffer(buffer_size);
 
   for (auto _ : state) {
@@ -218,7 +223,8 @@ BENCHMARK_TEMPLATE(BM_PushBack_Monotonic, PmrVector)->RangeMultiplier(8)->Range(
 // 4. Iteration Benchmark (Traverse All Elements)
 // -----------------------------------------------------------------------------
 
-template <typename Container> static void BM_Iteration(benchmark::State& state) {
+template <typename Container>
+static void BM_Iteration(benchmark::State& state) {
   auto const n = static_cast<std::size_t>(state.range(0));
   Container  c;
   for (std::size_t i = 0; i < n; ++i) {
@@ -244,7 +250,8 @@ BENCHMARK_TEMPLATE(BM_Iteration, segmented_vector<size_t>)->Range(1 << 12, 1 << 
 BENCHMARK_TEMPLATE(BM_Iteration, std::deque<size_t>)->Range(1 << 12, 1 << 20);
 BENCHMARK_TEMPLATE(BM_Iteration, std::vector<size_t>)->Range(1 << 12, 1 << 20);
 
-template <typename Container> static void BM_ForEachSegment(benchmark::State& state) {
+template <typename Container>
+static void BM_ForEachSegment(benchmark::State& state) {
   auto const n = static_cast<std::size_t>(state.range(0));
   Container  c;
   for (std::size_t i = 0; i < n; ++i) {

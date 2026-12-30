@@ -300,11 +300,11 @@ namespace vault::containers {
       auto self = std::move(*this).build();
 
       for (auto const& hash : hashes_) {
-	// clang-format off
+        // clang-format off
         auto [slot, _1, _2] = static_cast
 	  <specialized_static_index_base<Fingerprint> const&>(self)[hash];
         // clang-format on
-        
+
         std::invoke(sink, slot);
       }
 

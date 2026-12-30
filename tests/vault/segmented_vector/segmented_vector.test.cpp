@@ -21,27 +21,25 @@ struct LifecycleTracker {
   int        value;
 
   LifecycleTracker(int v)
-      : value(v)
-  {
+    : value(v) {
     construction_count++;
   }
 
   LifecycleTracker(const LifecycleTracker& o)
-      : value(o.value)
-  {
+    : value(o.value) {
     construction_count++;
   }
 
   LifecycleTracker(LifecycleTracker&& o) noexcept
-      : value(o.value)
-  {
+    : value(o.value) {
     construction_count++;
   }
 
-  ~LifecycleTracker() { destruction_count++; }
+  ~LifecycleTracker() {
+    destruction_count++;
+  }
 
-  static void reset()
-  {
+  static void reset() {
     construction_count = 0;
     destruction_count  = 0;
   }
@@ -56,12 +54,10 @@ struct ThrowingType {
   static bool should_throw;
 
   ThrowingType(int v)
-      : value(v)
-  {}
+    : value(v) {}
 
   ThrowingType(const ThrowingType& other)
-      : value(other.value)
-  {
+    : value(other.value) {
     if (should_throw) {
       throw std::runtime_error("Simulated Copy Failure");
     }
@@ -74,19 +70,16 @@ bool ThrowingType::should_throw = false;
 // Test Cases
 // -----------------------------------------------------------------------------
 
-TEST_CASE("Basic Container Operations", "[basics]")
-{
+TEST_CASE("Basic Container Operations", "[basics]") {
   segmented_vector<int> sv;
 
-  SECTION("Initially empty")
-  {
+  SECTION("Initially empty") {
     REQUIRE(sv.empty());
     REQUIRE(sv.size() == 0);
     REQUIRE(sv.capacity() == 0);
   }
 
-  SECTION("Push back and element access")
-  {
+  SECTION("Push back and element access") {
     sv.push_back(10);
     sv.push_back(20);
     sv.push_back(30);
@@ -102,8 +95,7 @@ TEST_CASE("Basic Container Operations", "[basics]")
     CHECK(sv.back() == 30);
   }
 
-  SECTION("Clear resets size but maintains capacity")
-  {
+  SECTION("Clear resets size but maintains capacity") {
     for (int i = 0; i < 100; ++i) {
       sv.push_back(i);
     }
@@ -115,16 +107,14 @@ TEST_CASE("Basic Container Operations", "[basics]")
     REQUIRE(sv.capacity() == old_cap); // Capacity should be preserved
   }
 
-  SECTION("Bounds checking with at()")
-  {
+  SECTION("Bounds checking with at()") {
     sv.push_back(1);
     REQUIRE_THROWS_AS(sv.at(1), std::out_of_range);
     REQUIRE_NOTHROW(sv.at(0));
   }
 }
 
-TEST_CASE("Growth Strategy Verification", "[growth]")
-{
+TEST_CASE("Growth Strategy Verification", "[growth]") {
   // Requirements:
   // Initial Cap (template param) = 8 (default).
   // Block 0: Size 8. Total Cap: 8.
@@ -132,8 +122,7 @@ TEST_CASE("Growth Strategy Verification", "[growth]")
   // Block 2: Size 16. Total Cap: 32.
   // Block 3: Size 32. Total Cap: 64.
 
-  segmented_vector<int, std::allocator<int>, std::integral_constant<size_t, 8>>
-      sv;
+  segmented_vector<int, std::allocator<int>, std::integral_constant<size_t, 8>> sv;
 
   // 1. Push 8 elements (Fill Block 0)
   // Indices: 0-7
@@ -174,8 +163,7 @@ TEST_CASE("Growth Strategy Verification", "[growth]")
   REQUIRE(sv.capacity() == 64); // 32 + 32
 }
 
-TEST_CASE("Reference Stability", "[stability]")
-{
+TEST_CASE("Reference Stability", "[stability]") {
   segmented_vector<int> sv;
 
   // Fill first block
@@ -192,34 +180,26 @@ TEST_CASE("Reference Stability", "[stability]")
   REQUIRE(*ptr_to_first == 100);
 }
 
-TEST_CASE("Iterator Compliance", "[iterator]")
-{
+TEST_CASE("Iterator Compliance", "[iterator]") {
   segmented_vector<int> sv;
   for (int i = 0; i < 100; ++i) {
     sv.push_back(i);
   }
 
-  SECTION("Random Access Traits")
-  {
+  SECTION("Random Access Traits") {
     using Iter = decltype(sv.begin());
     STATIC_REQUIRE(std::random_access_iterator<Iter>);
-    STATIC_REQUIRE(
-        std::is_same_v<
-            std::iterator_traits<Iter>::iterator_category,
-            std::random_access_iterator_tag>
-    );
+    STATIC_REQUIRE(std::is_same_v<std::iterator_traits<Iter>::iterator_category, std::random_access_iterator_tag>);
   }
 
-  SECTION("Traversal")
-  {
+  SECTION("Traversal") {
     int expected = 0;
     for (auto val : sv) {
       CHECK(val == expected++);
     }
   }
 
-  SECTION("Random Access Arithmetic")
-  {
+  SECTION("Random Access Arithmetic") {
     auto it = sv.begin();
     CHECK(*(it + 50) == 50);
     CHECK((it + 50) - it == 50);
@@ -229,8 +209,7 @@ TEST_CASE("Iterator Compliance", "[iterator]")
     CHECK(end_it - sv.begin() == 100);
   }
 
-  SECTION("Standard Algorithms")
-  {
+  SECTION("Standard Algorithms") {
     // Sort (requires random access and swapping)
     std::ranges::reverse(sv);
     CHECK(sv.front() == 99);
@@ -246,14 +225,12 @@ TEST_CASE("Iterator Compliance", "[iterator]")
   }
 }
 
-TEST_CASE("Object Semantics (Copy/Move)", "[semantics]")
-{
+TEST_CASE("Object Semantics (Copy/Move)", "[semantics]") {
   segmented_vector<std::string> original;
   original.push_back("Hello");
   original.push_back("World");
 
-  SECTION("Copy Constructor")
-  {
+  SECTION("Copy Constructor") {
     segmented_vector<std::string> copy = original;
     REQUIRE(copy.size() == 2);
     REQUIRE(copy[0] == "Hello");
@@ -263,8 +240,7 @@ TEST_CASE("Object Semantics (Copy/Move)", "[semantics]")
     CHECK(original[0] == "Hello");
   }
 
-  SECTION("Move Constructor")
-  {
+  SECTION("Move Constructor") {
     std::string*                  original_ptr = &original[0];
     segmented_vector<std::string> moved        = std::move(original);
 
@@ -275,8 +251,7 @@ TEST_CASE("Object Semantics (Copy/Move)", "[semantics]")
     REQUIRE(&moved[0] == original_ptr);
   }
 
-  SECTION("Copy Assignment")
-  {
+  SECTION("Copy Assignment") {
     segmented_vector<std::string> copy;
     copy.push_back("Garbage");
     copy = original;
@@ -285,8 +260,7 @@ TEST_CASE("Object Semantics (Copy/Move)", "[semantics]")
     REQUIRE(copy[0] == "Hello");
   }
 
-  SECTION("Move Assignment")
-  {
+  SECTION("Move Assignment") {
     segmented_vector<std::string> moved;
     moved = std::move(original);
     REQUIRE(moved.size() == 2);
@@ -295,8 +269,7 @@ TEST_CASE("Object Semantics (Copy/Move)", "[semantics]")
   }
 }
 
-TEST_CASE("Exception Safety (Strong Guarantee)", "[exception]")
-{
+TEST_CASE("Exception Safety (Strong Guarantee)", "[exception]") {
   segmented_vector<ThrowingType> sv;
 
   // Fill with some valid data
@@ -307,8 +280,7 @@ TEST_CASE("Exception Safety (Strong Guarantee)", "[exception]")
 
   ThrowingType::should_throw = true;
 
-  SECTION("Push_back throwing")
-  {
+  SECTION("Push_back throwing") {
     ThrowingType val(30);
     REQUIRE_THROWS_AS(sv.push_back(val), std::runtime_error);
 
@@ -324,8 +296,7 @@ TEST_CASE("Exception Safety (Strong Guarantee)", "[exception]")
   ThrowingType::should_throw = false;
 }
 
-TEST_CASE("Destruction and Cleanup", "[memory]")
-{
+TEST_CASE("Destruction and Cleanup", "[memory]") {
   LifecycleTracker::reset();
 
   {
@@ -343,7 +314,8 @@ TEST_CASE("Destruction and Cleanup", "[memory]")
 // Allocator Awareness Test
 // -----------------------------------------------------------------------------
 
-template <typename T> struct TrackingAllocator {
+template <typename T>
+struct TrackingAllocator {
   using value_type = T;
 
   static int allocations;
@@ -351,36 +323,34 @@ template <typename T> struct TrackingAllocator {
 
   TrackingAllocator() = default;
 
-  template <typename U> TrackingAllocator(const TrackingAllocator<U>&) {}
+  template <typename U>
+  TrackingAllocator(const TrackingAllocator<U>&) {}
 
-  T* allocate(std::size_t n)
-  {
+  T* allocate(std::size_t n) {
     allocations++;
     return std::allocator<T>().allocate(n);
   }
 
-  void deallocate(T* p, std::size_t n)
-  {
+  void deallocate(T* p, std::size_t n) {
     deallocations++;
     std::allocator<T>().deallocate(p, n);
   }
 
-  friend bool operator==(const TrackingAllocator&, const TrackingAllocator&)
-  {
+  friend bool operator==(const TrackingAllocator&, const TrackingAllocator&) {
     return true;
   }
 
-  friend bool operator!=(const TrackingAllocator&, const TrackingAllocator&)
-  {
+  friend bool operator!=(const TrackingAllocator&, const TrackingAllocator&) {
     return false;
   }
 };
 
-template <typename T> int TrackingAllocator<T>::allocations   = 0;
-template <typename T> int TrackingAllocator<T>::deallocations = 0;
+template <typename T>
+int TrackingAllocator<T>::allocations = 0;
+template <typename T>
+int TrackingAllocator<T>::deallocations = 0;
 
-TEST_CASE("Allocator Awareness", "[allocator]")
-{
+TEST_CASE("Allocator Awareness", "[allocator]") {
   using Alloc          = TrackingAllocator<int>;
   Alloc::allocations   = 0;
   Alloc::deallocations = 0;
@@ -401,14 +371,9 @@ TEST_CASE("Allocator Awareness", "[allocator]")
   REQUIRE(Alloc::deallocations == 2);
 }
 
-TEST_CASE("Large Scale / Block Boundary Stress", "[stress]")
-{
+TEST_CASE("Large Scale / Block Boundary Stress", "[stress]") {
   // Uses small block size to force many block transitions
-  segmented_vector<
-      size_t,
-      std::allocator<size_t>,
-      std::integral_constant<size_t, 4>>
-      sv;
+  segmented_vector<size_t, std::allocator<size_t>, std::integral_constant<size_t, 4>> sv;
 
   constexpr size_t N = 10000;
 
@@ -422,9 +387,7 @@ TEST_CASE("Large Scale / Block Boundary Stress", "[stress]")
   // This catches off-by-one errors in the bitwise indexing logic
   for (size_t i = 0; i < N; ++i) {
     if (sv[i] != i) {
-      FAIL(
-          "Mismatch at index " << i << ": expected " << i << ", got " << sv[i]
-      );
+      FAIL("Mismatch at index " << i << ": expected " << i << ", got " << sv[i]);
     }
   }
 }

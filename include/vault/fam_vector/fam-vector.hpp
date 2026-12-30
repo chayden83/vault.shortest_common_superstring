@@ -279,8 +279,8 @@ namespace vault::containers {
       }
     }
 
-    template<typename... Args>
-    auto uninitialized_construct_n(pointer first, size_type count, Args const &... args) -> void {
+    template <typename... Args>
+    auto uninitialized_construct_n(pointer first, size_type count, Args const&... args) -> void {
       if constexpr (noexcept(alloc_traits::construct(alloc_, first, args...))) {
         for (size_type i = 0; i < count; ++i) {
           alloc_traits::construct(alloc_, first + i, args...);

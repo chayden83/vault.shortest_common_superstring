@@ -101,25 +101,25 @@ TEST_CASE("hpallocator C++23 conformance", "[allocators][hpallocator][cpp23]") {
 // Note: Some older compilers might struggle with constexpr new in certain envs,
 // but this is standard-compliant.
 TEST_CASE("hpallocator constexpr evaluation", "[allocators][hpallocator][constexpr]") {
-    auto test_constexpr = []() constexpr {
-        hpallocator<int> alloc;
-        int* p = alloc.allocate(5);
-        
-        // C++20/23 requirement: Start the lifetime of the object
-        // You cannot assign to p[0] until the object at that location exists.
-        std::construct_at(&p[0], 10); 
-        
-        int val = p[0];
-        
-        // Optional but good practice: destroy before deallocate
-        std::destroy_at(&p[0]); 
-        alloc.deallocate(p, 5);
-        
-        return val;
-    };
+  auto test_constexpr = []() constexpr {
+    hpallocator<int> alloc;
+    int*             p = alloc.allocate(5);
 
-    static_assert(test_constexpr() == 10);
-    SUCCEED("Constexpr allocation/deallocation validated.");
+    // C++20/23 requirement: Start the lifetime of the object
+    // You cannot assign to p[0] until the object at that location exists.
+    std::construct_at(&p[0], 10);
+
+    int val = p[0];
+
+    // Optional but good practice: destroy before deallocate
+    std::destroy_at(&p[0]);
+    alloc.deallocate(p, 5);
+
+    return val;
+  };
+
+  static_assert(test_constexpr() == 10);
+  SUCCEED("Constexpr allocation/deallocation validated.");
 }
 
 TEST_CASE("hpallocator with standard containers", "[allocators][hpallocator][integration]") {

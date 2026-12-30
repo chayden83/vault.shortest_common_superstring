@@ -7,13 +7,13 @@
 
 namespace frozen {
 
-  template <typename T> struct shared_storage_policy {
+  template <typename T>
+  struct shared_storage_policy {
     using mutable_handle_type = std::shared_ptr<T[]>;
 
     template <typename Alloc>
     [[nodiscard]]
-    static mutable_handle_type allocate(std::size_t n, const Alloc& a)
-    {
+    static mutable_handle_type allocate(std::size_t n, const Alloc& a) {
       if (n == 0) {
         return mutable_handle_type();
       }
@@ -24,9 +24,7 @@ namespace frozen {
 
     template <typename Alloc>
     [[nodiscard]]
-    static mutable_handle_type
-    copy(const mutable_handle_type& src, std::size_t n, const Alloc& a)
-    {
+    static mutable_handle_type copy(const mutable_handle_type& src, std::size_t n, const Alloc& a) {
       if (!src || n == 0) {
         return mutable_handle_type();
       }

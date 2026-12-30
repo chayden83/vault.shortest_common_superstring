@@ -93,9 +93,8 @@ namespace {
 
   // Fetches a subset of the variable-length dictionary
   auto get_variable_strings(std::size_t count) -> std::vector<std::string> {
-    return vault::internal::random_words_10k()
-      | ::ranges::views::transform([](auto arg) { return std::string{arg}; })
-      | ::ranges::views::take_exactly(count) | ::ranges::to<std::vector>();
+    return vault::internal::random_words_10k() | ::ranges::views::transform([](auto arg) { return std::string{arg}; }) |
+           ::ranges::views::take_exactly(count) | ::ranges::to<std::vector>();
   }
 
   // --- Custom Types & Comparators ---
@@ -123,14 +122,12 @@ void bm_baseline_variable(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
   auto       strings = get_variable_strings(count);
 
-  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::
-    superstring_bounds_t<decltype(strings)>;
+  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::superstring_bounds_t<decltype(strings)>;
 
   auto out = std::vector<bounds_t>(count);
 
   for (auto _ : state) {
-    benchmark::DoNotOptimize(
-      vault::algorithm::shortest_common_superstring(strings, out.begin()));
+    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(strings, out.begin()));
     benchmark::DoNotOptimize(out.data());
     benchmark::ClobberMemory();
   }
@@ -141,14 +138,12 @@ void bm_baseline_fixed_32(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
   auto       strings = generate_fixed_strings(count, 32);
 
-  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::
-    superstring_bounds_t<decltype(strings)>;
+  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::superstring_bounds_t<decltype(strings)>;
 
   auto out = std::vector<bounds_t>(count);
 
   for (auto _ : state) {
-    benchmark::DoNotOptimize(
-      vault::algorithm::shortest_common_superstring(strings, out.begin()));
+    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(strings, out.begin()));
     benchmark::DoNotOptimize(out.data());
     benchmark::ClobberMemory();
   }
@@ -159,15 +154,13 @@ void bm_comparator_variable(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
   auto       strings = to_mixed_case(get_variable_strings(count));
 
-  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::
-    superstring_bounds_t<decltype(strings)>;
+  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::superstring_bounds_t<decltype(strings)>;
 
   auto out  = std::vector<bounds_t>(count);
   auto comp = fast_case_insensitive_eq{};
 
   for (auto _ : state) {
-    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(
-      strings, out.begin(), comp));
+    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(strings, out.begin(), comp));
     benchmark::DoNotOptimize(out.data());
     benchmark::ClobberMemory();
   }
@@ -178,15 +171,13 @@ void bm_comparator_fixed_32(benchmark::State& state) {
   auto const count   = static_cast<std::size_t>(state.range(0));
   auto       strings = to_mixed_case(generate_fixed_strings(count, 32));
 
-  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::
-    superstring_bounds_t<decltype(strings)>;
+  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::superstring_bounds_t<decltype(strings)>;
 
   auto out  = std::vector<bounds_t>(count);
   auto comp = fast_case_insensitive_eq{};
 
   for (auto _ : state) {
-    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(
-      strings, out.begin(), comp));
+    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(strings, out.begin(), comp));
     benchmark::DoNotOptimize(out.data());
     benchmark::ClobberMemory();
   }
@@ -198,13 +189,12 @@ void bm_projection_widgets(benchmark::State& state) {
 
   auto raw_strings = get_variable_strings(count);
 
-  auto widgets_sequences = raw_strings
-    | ::ranges::views::transform([](const std::string& s) {
-        return s | ::ranges::views::transform([](char c) {
-          return widget{static_cast<int>(c), "payload"s};
-        }) | ::ranges::to<std::vector<widget>>();
-      })
-    | ::ranges::to<std::vector<std::vector<widget>>>();
+  auto widgets_sequences =
+    raw_strings | ::ranges::views::transform([](const std::string& s) {
+      return s | ::ranges::views::transform([](char c) { return widget{static_cast<int>(c), "payload"s}; }) |
+             ::ranges::to<std::vector<widget>>();
+    }) |
+    ::ranges::to<std::vector<std::vector<widget>>>();
 
   auto proj = [](const widget& w) -> int { return w.id; };
 
@@ -214,8 +204,7 @@ void bm_projection_widgets(benchmark::State& state) {
   auto out = std::vector<bounds_t>(count);
 
   for (auto _ : state) {
-    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(
-      widgets_sequences, out.begin(), proj));
+    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(widgets_sequences, out.begin(), proj));
     benchmark::DoNotOptimize(out.data());
     benchmark::ClobberMemory();
   }
@@ -227,22 +216,18 @@ void bm_int_vectors_variable(benchmark::State& state) {
 
   auto raw_strings = get_variable_strings(count);
 
-  auto input = raw_strings
-    | ::ranges::views::transform([](const std::string& s) {
-        return s | ::ranges::views::transform([](char c) {
-          return static_cast<int>(c);
-        }) | ::ranges::to<std::vector<int>>();
-      })
-    | ::ranges::to<std::vector<std::vector<int>>>();
+  auto input = raw_strings | ::ranges::views::transform([](const std::string& s) {
+                 return s | ::ranges::views::transform([](char c) { return static_cast<int>(c); }) |
+                        ::ranges::to<std::vector<int>>();
+               }) |
+               ::ranges::to<std::vector<std::vector<int>>>();
 
-  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::
-    superstring_bounds_t<decltype(input)>;
+  using bounds_t = vault::algorithm::greedy_shortest_common_superstring_fn::superstring_bounds_t<decltype(input)>;
 
   auto out = std::vector<bounds_t>(count);
 
   for (auto _ : state) {
-    benchmark::DoNotOptimize(
-      vault::algorithm::shortest_common_superstring(input, out.begin()));
+    benchmark::DoNotOptimize(vault::algorithm::shortest_common_superstring(input, out.begin()));
     benchmark::DoNotOptimize(out.data());
     benchmark::ClobberMemory();
   }

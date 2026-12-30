@@ -16,124 +16,128 @@
 
 namespace vault::algorithms {
 
-namespace detail {
+  namespace detail {
 
-template <typename I, typename S, typename O, typename Alloc>
-concept trivially_copyable_range =
-    std::contiguous_iterator<I> &&
-    std::contiguous_iterator<O> &&
-    std::sized_sentinel_for<S, I> &&
-    std::is_trivially_copyable_v<std::iter_value_t<O>> &&
-    std::is_trivially_copy_constructible_v<std::iter_value_t<O>> &&
-    std::is_same_v<std::remove_cvref_t<std::iter_reference_t<I>>, std::iter_value_t<O>> &&
-    !vault::concepts::has_custom_construct<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>>;
+    template <typename I, typename S, typename O, typename Alloc>
+    concept trivially_copyable_range =
+      std::contiguous_iterator<I> && std::contiguous_iterator<O> && std::sized_sentinel_for<S, I> &&
+      std::is_trivially_copyable_v<std::iter_value_t<O>> &&
+      std::is_trivially_copy_constructible_v<std::iter_value_t<O>> &&
+      std::is_same_v<std::remove_cvref_t<std::iter_reference_t<I>>, std::iter_value_t<O>> &&
+      !vault::concepts::has_custom_construct<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>>;
 
-template <typename I, typename S, typename O, typename Alloc>
-concept trivially_movable_range =
-    vault::concepts::is_move_iterator_v<I> &&
-    vault::concepts::is_move_iterator_v<S> &&
-    std::contiguous_iterator<O> &&
-    std::is_trivially_copyable_v<std::iter_value_t<O>> &&
-    std::is_trivially_move_constructible_v<std::iter_value_t<O>> &&
-    !vault::concepts::has_custom_construct<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>> &&
-    requires(I& first, S& last) {
+    template <typename I, typename S, typename O, typename Alloc>
+    concept trivially_movable_range =
+      vault::concepts::is_move_iterator_v<I> && vault::concepts::is_move_iterator_v<S> && std::contiguous_iterator<O> &&
+      std::is_trivially_copyable_v<std::iter_value_t<O>> &&
+      std::is_trivially_move_constructible_v<std::iter_value_t<O>> &&
+      !vault::concepts::has_custom_construct<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>> &&
+      requires(I& first, S& last) {
         requires std::contiguous_iterator<std::remove_cvref_t<decltype(first.base())>>;
-        requires std::sized_sentinel_for<std::remove_cvref_t<decltype(last.base())>,
-                                         std::remove_cvref_t<decltype(first.base())>>;
+        requires std::
+          sized_sentinel_for<std::remove_cvref_t<decltype(last.base())>, std::remove_cvref_t<decltype(first.base())>>;
         requires std::is_same_v<
-            std::remove_cvref_t<std::iter_reference_t<std::remove_cvref_t<decltype(first.base())>>>,
-            std::iter_value_t<O>>;
-    };
+          std::remove_cvref_t<std::iter_reference_t<std::remove_cvref_t<decltype(first.base())>>>,
+          std::iter_value_t<O>>;
+      };
 
-template <typename I, typename S, typename O, typename Alloc>
-constexpr auto copy_loop(I first, S last, O out, Alloc& alloc) -> std::ranges::out_value_result<O, std::size_t> {
-    O current_out = out;
-    std::size_t constructed = 0;
+    template <typename I, typename S, typename O, typename Alloc>
+    constexpr auto copy_loop(I first, S last, O out, Alloc& alloc) -> std::ranges::out_value_result<O, std::size_t> {
+      O           current_out = out;
+      std::size_t constructed = 0;
 
-    constexpr bool is_nothrow =
-        noexcept(vault::algorithms::construct_at(alloc, std::to_address(current_out), *first)) &&
-        noexcept(*first) &&
-        noexcept(++first) &&
-        noexcept(first != last);
+      constexpr bool is_nothrow =
+        noexcept(vault::algorithms::construct_at(alloc, std::to_address(current_out), *first)) && noexcept(*first) &&
+        noexcept(++first) && noexcept(first != last);
 
-    if constexpr (is_nothrow) {
+      if constexpr (is_nothrow) {
         for (; first != last; ++first, (void)++current_out, ++constructed) {
-            vault::algorithms::construct_at(alloc, std::to_address(current_out), *first);
+          vault::algorithms::construct_at(alloc, std::to_address(current_out), *first);
         }
         return {current_out, constructed};
-    } else {
+      } else {
         try {
-            for (; first != last; ++first, (void)++current_out, ++constructed) {
-                vault::algorithms::construct_at(alloc, std::to_address(current_out), *first);
-            }
-            return {current_out, constructed};
+          for (; first != last; ++first, (void)++current_out, ++constructed) {
+            vault::algorithms::construct_at(alloc, std::to_address(current_out), *first);
+          }
+          return {current_out, constructed};
         } catch (...) {
-            vault::algorithms::destroy(out, current_out, alloc);
-            throw;
+          vault::algorithms::destroy(out, current_out, alloc);
+          throw;
         }
+      }
     }
-}
 
-} // namespace detail
+  } // namespace detail
 
-/**
- * @brief Allocator-aware algorithm to copy elements into uninitialized memory.
- * @details Seamlessly acts as both a standard std::uninitialized_copy and an
- *          allocator-aware variant via the trailing allocator parameter.
- *          Returns an out_value_result tracking the number of constructed elements.
- */
-struct uninitialized_copy_fn {
-    template <std::input_iterator I, std::sentinel_for<I> S, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
-    requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>> &&
-             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>>
-    static constexpr auto operator()(I first, S last, O out, Alloc&& alloc = Alloc{}) -> std::ranges::out_value_result<O, std::size_t> {
-        using T = std::iter_value_t<O>;
-        using alloc_t = std::remove_cvref_t<Alloc>;
+  /**
+   * @brief Allocator-aware algorithm to copy elements into uninitialized memory.
+   * @details Seamlessly acts as both a standard std::uninitialized_copy and an
+   *          allocator-aware variant via the trailing allocator parameter.
+   *          Returns an out_value_result tracking the number of constructed elements.
+   */
+  struct uninitialized_copy_fn {
+    template <
+      std::input_iterator  I,
+      std::sentinel_for<I> S,
+      typename O,
+      typename Alloc = std::allocator<std::iter_value_t<O>>>
+      requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>> &&
+               vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>>
+    static constexpr auto operator()(I first, S last, O out, Alloc&& alloc = Alloc{})
+      -> std::ranges::out_value_result<O, std::size_t> {
+      using T       = std::iter_value_t<O>;
+      using alloc_t = std::remove_cvref_t<Alloc>;
 
-        if !consteval {
-            if constexpr (std::contiguous_iterator<O>) {
-                auto const address = reinterpret_cast<std::uintptr_t>(std::to_address(out));
-                assert(address % alignof(T) == 0 && "vault::algorithms::uninitialized_copy: Destination memory is misaligned!");
-            }
-
-            if constexpr (detail::trivially_copyable_range<I, S, O, alloc_t>) {
-                auto const count = static_cast<std::size_t>(last - first);
-                if (count > 0) {
-                    std::memcpy(std::to_address(out), std::to_address(first), count * sizeof(T));
-                }
-                return {out + count, count};
-            } else if constexpr (detail::trivially_movable_range<I, S, O, alloc_t>) {
-                auto const count = static_cast<std::size_t>(last.base() - first.base());
-                if (count > 0) {
-                    std::memcpy(std::to_address(out), std::to_address(first.base()), count * sizeof(T));
-                }
-                return {out + count, count};
-            }
+      if !consteval {
+        if constexpr (std::contiguous_iterator<O>) {
+          auto const address = reinterpret_cast<std::uintptr_t>(std::to_address(out));
+          assert(
+            address % alignof(T) == 0 && "vault::algorithms::uninitialized_copy: Destination memory is misaligned!"
+          );
         }
 
-        return detail::copy_loop(std::move(first), std::move(last), std::move(out), alloc);
+        if constexpr (detail::trivially_copyable_range<I, S, O, alloc_t>) {
+          auto const count = static_cast<std::size_t>(last - first);
+          if (count > 0) {
+            std::memcpy(std::to_address(out), std::to_address(first), count * sizeof(T));
+          }
+          return {out + count, count};
+        } else if constexpr (detail::trivially_movable_range<I, S, O, alloc_t>) {
+          auto const count = static_cast<std::size_t>(last.base() - first.base());
+          if (count > 0) {
+            std::memcpy(std::to_address(out), std::to_address(first.base()), count * sizeof(T));
+          }
+          return {out + count, count};
+        }
+      }
+
+      return detail::copy_loop(std::move(first), std::move(last), std::move(out), alloc);
     }
 
     template <std::input_iterator I, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
-    requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>> &&
-             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>>
-    static constexpr auto operator()(I first, std::size_t count, O out, Alloc&& alloc = Alloc{}) -> std::ranges::out_value_result<O, std::size_t> {
-        auto const diff = static_cast<std::iter_difference_t<I>>(count);
-        if constexpr (std::random_access_iterator<I>) {
-            return operator()(first, first + diff, std::move(out), alloc);
-        } else {
-            return operator()(std::counted_iterator(std::move(first), diff), std::default_sentinel, std::move(out), alloc);
-        }
+      requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, std::iter_reference_t<I>> &&
+               vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>>
+    static constexpr auto operator()(I first, std::size_t count, O out, Alloc&& alloc = Alloc{})
+      -> std::ranges::out_value_result<O, std::size_t> {
+      auto const diff = static_cast<std::iter_difference_t<I>>(count);
+      if constexpr (std::random_access_iterator<I>) {
+        return operator()(first, first + diff, std::move(out), alloc);
+      } else {
+        return operator()(std::counted_iterator(std::move(first), diff), std::default_sentinel, std::move(out), alloc);
+      }
     }
 
     template <std::ranges::input_range R, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
-    requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, std::ranges::range_reference_t<R>> &&
-             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>>
-    static constexpr auto operator()(R&& r, O out, Alloc&& alloc = Alloc{}) -> std::ranges::out_value_result<O, std::size_t> {
-        return operator()(std::ranges::begin(r), std::ranges::end(r), std::move(out), alloc);
+      requires vault::concepts::
+                 allocator_constructible<Alloc, std::iter_value_t<O>, std::ranges::range_reference_t<R>> &&
+               vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>>
+    static constexpr auto operator()(R&& r, O out, Alloc&& alloc = Alloc{})
+      -> std::ranges::out_value_result<O, std::size_t> {
+      return operator()(std::ranges::begin(r), std::ranges::end(r), std::move(out), alloc);
     }
-};
+  };
 
-inline constexpr uninitialized_copy_fn uninitialized_copy{};
+  inline constexpr uninitialized_copy_fn uninitialized_copy{};
 
 } // namespace vault::algorithms

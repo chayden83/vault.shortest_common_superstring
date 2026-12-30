@@ -64,6 +64,7 @@ namespace {
     int* destroys{nullptr};
 
     counting_allocator() noexcept = default;
+
     counting_allocator(int* c, int* d) noexcept
       : constructs{c}
       , destroys{d} {}
@@ -73,8 +74,13 @@ namespace {
       : constructs{other.constructs}
       , destroys{other.destroys} {}
 
-    [[nodiscard]] auto allocate(std::size_t n) -> T* { return std::allocator<T>{}.allocate(n); }
-    auto deallocate(T* p, std::size_t n) noexcept -> void { std::allocator<T>{}.deallocate(p, n); }
+    [[nodiscard]] auto allocate(std::size_t n) -> T* {
+      return std::allocator<T>{}.allocate(n);
+    }
+
+    auto deallocate(T* p, std::size_t n) noexcept -> void {
+      std::allocator<T>{}.deallocate(p, n);
+    }
 
     template <typename U, typename... Args>
     auto construct(U* p, Args&&... args) -> void {
@@ -127,8 +133,13 @@ namespace {
 
     T* ptr{nullptr};
 
-    [[nodiscard]] constexpr auto operator*() const noexcept -> T& { return *ptr; }
-    [[nodiscard]] constexpr auto operator->() const noexcept -> T* { return ptr; }
+    [[nodiscard]] constexpr auto operator*() const noexcept -> T& {
+      return *ptr;
+    }
+
+    [[nodiscard]] constexpr auto operator->() const noexcept -> T* {
+      return ptr;
+    }
 
     constexpr auto operator++() noexcept -> non_contiguous_forward_it& {
       ++ptr;
@@ -153,19 +164,24 @@ namespace {
     T* first{nullptr};
     T* last{nullptr};
 
-    [[nodiscard]] auto begin() const noexcept -> T* { return first; }
-    [[nodiscard]] auto end() const noexcept -> T* { return last; }
+    [[nodiscard]] auto begin() const noexcept -> T* {
+      return first;
+    }
+
+    [[nodiscard]] auto end() const noexcept -> T* {
+      return last;
+    }
   };
 
   static_assert(std::ranges::forward_range<non_borrowed_view<int>>);
   static_assert(!std::ranges::borrowed_range<non_borrowed_view<int>>);
 
   [[nodiscard]] constexpr auto test_constexpr_lifetime_and_fill() -> bool {
-    auto alloc = std::allocator<int>{};
-    auto* buf  = alloc.allocate(5);
+    auto  alloc = std::allocator<int>{};
+    auto* buf   = alloc.allocate(5);
 
     // construct_at({}, p, args...) default allocator with rebind
-    auto* p0 = vault::algorithms::construct_at({}, buf, 99);
+    auto*      p0  = vault::algorithms::construct_at({}, buf, 99);
     auto const ok0 = (p0 == buf) && (buf[0] == 99);
     vault::algorithms::destroy_at(buf);
 
@@ -174,12 +190,11 @@ namespace {
     // uninitialized_fill (iterator, size) with random-access
     auto r2 = vault::algorithms::uninitialized_fill(r1.out, std::size_t{1}, 8, alloc);
     // uninitialized_fill (iterator, size) with non-contiguous forward iterator
-    auto r3 = vault::algorithms::uninitialized_fill(
-        non_contiguous_forward_it<int>{r2.out}, std::size_t{2}, 9, alloc);
+    auto r3 = vault::algorithms::uninitialized_fill(non_contiguous_forward_it<int>{r2.out}, std::size_t{2}, 9, alloc);
 
     auto const ok1 = (r1.value == 2) && (r2.value == 1) && (r3.value == 2) &&
-                     (r3.out == non_contiguous_forward_it<int>{buf + 5}) &&
-                     (buf[0] == 7) && (buf[1] == 7) && (buf[2] == 8) && (buf[3] == 9) && (buf[4] == 9);
+                     (r3.out == non_contiguous_forward_it<int>{buf + 5}) && (buf[0] == 7) && (buf[1] == 7) &&
+                     (buf[2] == 8) && (buf[3] == 9) && (buf[4] == 9);
 
     vault::algorithms::destroy(buf, std::size_t{5}, alloc);
     alloc.deallocate(buf, 5);
@@ -347,9 +362,7 @@ TEST_CASE("uninitialized_fill - non-contiguous forward iterator and exception sa
 
   SECTION("exception mid-fill rolls back already-constructed elements") {
     fill_tracked::throw_after = 2; // succeed on 0, 1; throw on 2
-    REQUIRE_THROWS_AS(
-        vault::algorithms::uninitialized_fill(buf.ptr, std::size_t{4}, prototype),
-        std::runtime_error);
+    REQUIRE_THROWS_AS(vault::algorithms::uninitialized_fill(buf.ptr, std::size_t{4}, prototype), std::runtime_error);
     CHECK(fill_tracked::live_count == 1);
     CHECK(fill_tracked::destroy_count == 2);
   }

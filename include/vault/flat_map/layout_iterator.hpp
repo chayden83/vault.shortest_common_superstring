@@ -31,8 +31,7 @@ namespace eytzinger {
     struct proxy_pointer {
       reference ref;
 
-      constexpr const reference* operator->() const noexcept
-      {
+      constexpr const reference* operator->() const noexcept {
         return std::addressof(ref);
       }
     };
@@ -41,41 +40,31 @@ namespace eytzinger {
 
     constexpr layout_iterator() = default;
 
-    constexpr layout_iterator(
-      Container& container, std::ptrdiff_t index) noexcept
-        : container_(std::addressof(container))
-        , index_(index)
-    {
-      assert(
-        container_ != nullptr && "Iterator must attach to a valid container");
+    constexpr layout_iterator(Container& container, std::ptrdiff_t index) noexcept
+      : container_(std::addressof(container))
+      , index_(index) {
+      assert(container_ != nullptr && "Iterator must attach to a valid container");
       // Valid indices are 0 to size() (inclusive).
       // size() represents the end sentinel.
-      assert(index >= 0
-        && index <= static_cast<std::ptrdiff_t>(container_->size())
-        && "Index out of bounds");
+      assert(index >= 0 && index <= static_cast<std::ptrdiff_t>(container_->size()) && "Index out of bounds");
     }
 
-    [[nodiscard]] constexpr reference operator*() const noexcept
-    {
+    [[nodiscard]] constexpr reference operator*() const noexcept {
       assert(container_ != nullptr);
-      assert(index_ != static_cast<std::ptrdiff_t>(container_->size())
-        && "Cannot dereference end iterator");
-      assert(index_ >= 0
-        && index_ < static_cast<std::ptrdiff_t>(container_->size())
-        && "Dereferencing out of bounds index");
+      assert(index_ != static_cast<std::ptrdiff_t>(container_->size()) && "Cannot dereference end iterator");
+      assert(
+        index_ >= 0 && index_ < static_cast<std::ptrdiff_t>(container_->size()) && "Dereferencing out of bounds index"
+      );
       return (*container_)[unordered_index<std::ptrdiff_t>{index_}];
     }
 
-    [[nodiscard]] constexpr pointer operator->() const noexcept
-    {
+    [[nodiscard]] constexpr pointer operator->() const noexcept {
       return {**this};
     }
 
-    constexpr layout_iterator& operator++() noexcept
-    {
+    constexpr layout_iterator& operator++() noexcept {
       assert(container_ != nullptr);
-      assert(index_ != static_cast<std::ptrdiff_t>(container_->size())
-        && "Cannot increment end iterator");
+      assert(index_ != static_cast<std::ptrdiff_t>(container_->size()) && "Cannot increment end iterator");
 
       index_ = policy_type::next_index(index_, container_->size());
       return *this;
@@ -92,8 +81,7 @@ namespace eytzinger {
       return *this;
     }
 
-    constexpr layout_iterator operator++(int) noexcept
-    {
+    constexpr layout_iterator operator++(int) noexcept {
       auto temp = *this;
       ++(*this);
       return temp;
@@ -107,11 +95,9 @@ namespace eytzinger {
       return temp;
     }
 
-    constexpr bool operator==(
-      const layout_iterator& other) const noexcept = default;
+    constexpr bool operator==(const layout_iterator& other) const noexcept = default;
 
-    [[nodiscard]] constexpr std::ptrdiff_t get_index() const noexcept
-    {
+    [[nodiscard]] constexpr std::ptrdiff_t get_index() const noexcept {
       return index_;
     }
 

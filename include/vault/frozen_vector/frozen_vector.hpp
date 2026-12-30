@@ -32,14 +32,12 @@ namespace frozen {
 
     // Constructors
     constexpr frozen_vector() noexcept
-        : data_(nullptr)
-        , size_(0)
-    {}
+      : data_(nullptr)
+      , size_(0) {}
 
     frozen_vector(Handle data, size_type size) noexcept
-        : data_(std::move(data))
-        , size_(size)
-    {
+      : data_(std::move(data))
+      , size_(size) {
       if (size_ > 0) {
         assert(data_ && "Handle cannot be null if size > 0");
       } else {
@@ -50,55 +48,55 @@ namespace frozen {
     }
 
     // Iterators
-    [[nodiscard]] const_iterator begin() const noexcept
-    {
+    [[nodiscard]] const_iterator begin() const noexcept {
       return get_raw_ptr();
     }
 
-    [[nodiscard]] const_iterator end() const noexcept
-    {
+    [[nodiscard]] const_iterator end() const noexcept {
       return get_raw_ptr() + size_;
     }
 
-    [[nodiscard]] const_iterator cbegin() const noexcept { return begin(); }
+    [[nodiscard]] const_iterator cbegin() const noexcept {
+      return begin();
+    }
 
-    [[nodiscard]] const_iterator cend() const noexcept { return end(); }
+    [[nodiscard]] const_iterator cend() const noexcept {
+      return end();
+    }
 
-    [[nodiscard]] reverse_iterator rbegin() const noexcept
-    {
+    [[nodiscard]] reverse_iterator rbegin() const noexcept {
       return reverse_iterator(end());
     }
 
-    [[nodiscard]] reverse_iterator rend() const noexcept
-    {
+    [[nodiscard]] reverse_iterator rend() const noexcept {
       return reverse_iterator(begin());
     }
 
-    [[nodiscard]] const_reverse_iterator crbegin() const noexcept
-    {
+    [[nodiscard]] const_reverse_iterator crbegin() const noexcept {
       return rbegin();
     }
 
-    [[nodiscard]] const_reverse_iterator crend() const noexcept
-    {
+    [[nodiscard]] const_reverse_iterator crend() const noexcept {
       return rend();
     }
 
     // Capacity
-    [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
+    [[nodiscard]] bool empty() const noexcept {
+      return size_ == 0;
+    }
 
-    [[nodiscard]] size_type size() const noexcept { return size_; }
+    [[nodiscard]] size_type size() const noexcept {
+      return size_;
+    }
 
     // Element Access
-    [[nodiscard]] const_reference operator[](size_type pos) const
-    {
+    [[nodiscard]] const_reference operator[](size_type pos) const {
       assert(pos < size_ && "Index out of bounds");
       assert(data_ && "Accessing elements of a null handle");
       return get_raw_ptr()[pos];
     }
 
-    [[nodiscard]] const_reference at(size_type pos) const
-    {
+    [[nodiscard]] const_reference at(size_type pos) const {
       if (pos >= size_) {
         throw std::out_of_range("frozen_vector::at");
       }
@@ -106,25 +104,27 @@ namespace frozen {
       return get_raw_ptr()[pos];
     }
 
-    [[nodiscard]] const_reference front() const
-    {
+    [[nodiscard]] const_reference front() const {
       assert(!empty() && "front() called on empty vector");
       return get_raw_ptr()[0];
     }
 
-    [[nodiscard]] const_reference back() const
-    {
+    [[nodiscard]] const_reference back() const {
       assert(!empty() && "back() called on empty vector");
       return get_raw_ptr()[size_ - 1];
     }
 
-    [[nodiscard]] const_pointer data() const noexcept { return get_raw_ptr(); }
+    [[nodiscard]] const_pointer data() const noexcept {
+      return get_raw_ptr();
+    }
 
   private:
     Handle    data_;
     size_type size_;
 
-    const T* get_raw_ptr() const noexcept { return data_.get(); }
+    const T* get_raw_ptr() const noexcept {
+      return data_.get();
+    }
   };
 
 } // namespace frozen

@@ -25,11 +25,11 @@ namespace {
     inline static int throw_after{-1};
 
     static auto reset() noexcept -> void {
-      live_count = 0;
-      copy_count = 0;
-      move_count = 0;
+      live_count    = 0;
+      copy_count    = 0;
+      move_count    = 0;
       destroy_count = 0;
-      throw_after = -1;
+      throw_after   = -1;
     }
 
     static auto maybe_throw() -> void {
@@ -78,10 +78,10 @@ namespace {
     inline static int throw_after{-1};
 
     static auto reset() noexcept -> void {
-      live_count = 0;
-      copy_count = 0;
+      live_count    = 0;
+      copy_count    = 0;
       destroy_count = 0;
-      throw_after = -1;
+      throw_after   = -1;
     }
 
     explicit throwing_move_value(int v)
@@ -124,17 +124,22 @@ namespace {
     using iterator_category = std::input_iterator_tag;
 
     single_pass_input_iterator() = default;
+
     explicit constexpr single_pass_input_iterator(T const* ptr) noexcept
       : ptr_{ptr} {}
 
-    [[nodiscard]] constexpr auto operator*() const noexcept -> T const& { return *ptr_; }
+    [[nodiscard]] constexpr auto operator*() const noexcept -> T const& {
+      return *ptr_;
+    }
 
     constexpr auto operator++() noexcept -> single_pass_input_iterator& {
       ++ptr_;
       return *this;
     }
 
-    constexpr auto operator++(int) noexcept -> void { ++ptr_; }
+    constexpr auto operator++(int) noexcept -> void {
+      ++ptr_;
+    }
 
     [[nodiscard]] constexpr auto operator==(single_pass_input_iterator const& other) const noexcept -> bool = default;
 
@@ -166,18 +171,19 @@ namespace {
   };
 
   [[nodiscard]] constexpr auto test_constexpr_uninitialized_copy_counted() -> bool {
-    auto alloc  = std::allocator<int>{};
-    auto src    = std::array<int, 4>{10, 20, 30, 40};
+    auto  alloc = std::allocator<int>{};
+    auto  src   = std::array<int, 4>{10, 20, 30, 40};
     auto* dst   = alloc.allocate(4);
 
     // Random-access (contiguous) path
     auto res1 = vault::algorithms::uninitialized_copy(src.data(), std::size_t{2}, dst, alloc);
     // Non-random-access (input iterator) path
     auto res2 = vault::algorithms::uninitialized_copy(
-        single_pass_input_iterator<int>{src.data() + 2}, std::size_t{2}, res1.out, alloc);
+      single_pass_input_iterator<int>{src.data() + 2}, std::size_t{2}, res1.out, alloc
+    );
 
-    auto const ok = (res1.value == 2) && (res2.value == 2) && (res2.out == dst + 4) &&
-                    (dst[0] == 10) && (dst[1] == 20) && (dst[2] == 30) && (dst[3] == 40);
+    auto const ok = (res1.value == 2) && (res2.value == 2) && (res2.out == dst + 4) && (dst[0] == 10) &&
+                    (dst[1] == 20) && (dst[2] == 30) && (dst[3] == 40);
 
     vault::algorithms::destroy(dst, dst + 4, alloc);
     alloc.deallocate(dst, 4);
@@ -185,9 +191,9 @@ namespace {
   }
 
   [[nodiscard]] constexpr auto test_constexpr_uninitialized_relocate_counted() -> bool {
-    auto alloc = std::allocator<int>{};
-    auto* src  = alloc.allocate(3);
-    auto* dst  = alloc.allocate(3);
+    auto  alloc = std::allocator<int>{};
+    auto* src   = alloc.allocate(3);
+    auto* dst   = alloc.allocate(3);
 
     std::construct_at(src + 0, 7);
     std::construct_at(src + 1, 8);
@@ -195,8 +201,7 @@ namespace {
 
     auto res = vault::algorithms::uninitialized_relocate(src, std::size_t{3}, dst, alloc);
 
-    auto const ok = (res.in == src + 3) && (res.out == dst + 3) &&
-                    (dst[0] == 7) && (dst[1] == 8) && (dst[2] == 9);
+    auto const ok = (res.in == src + 3) && (res.out == dst + 3) && (dst[0] == 7) && (dst[1] == 8) && (dst[2] == 9);
 
     vault::algorithms::destroy(dst, dst + 3, alloc);
     alloc.deallocate(dst, 3);
@@ -211,7 +216,7 @@ namespace {
 
 TEST_CASE("uninitialized_copy (iterator, size) - contiguous trivial fast path", "[core][uninitialized_copy]") {
   auto const src = std::array<int, 5>{1, 2, 3, 4, 5};
-  auto dst       = raw_buffer<int>{5};
+  auto       dst = raw_buffer<int>{5};
 
   auto res = vault::algorithms::uninitialized_copy(src.data(), std::size_t{5}, dst.ptr);
   REQUIRE(res.out == dst.ptr + 5);
@@ -237,7 +242,7 @@ TEST_CASE("uninitialized_copy (iterator, size) - move_iterator trivial fast path
 TEST_CASE("uninitialized_copy (iterator, size) - non-contiguous & input iterators", "[core][uninitialized_copy]") {
   SECTION("std::list bidirectional iterator") {
     auto const src = std::list<int>{10, 20, 30, 40};
-    auto dst       = raw_buffer<int>{3};
+    auto       dst = raw_buffer<int>{3};
 
     auto res = vault::algorithms::uninitialized_copy(src.begin(), std::size_t{3}, dst.ptr);
     REQUIRE(res.out == dst.ptr + 3);
@@ -249,10 +254,10 @@ TEST_CASE("uninitialized_copy (iterator, size) - non-contiguous & input iterator
 
   SECTION("single-pass input iterator") {
     auto const src = std::array<int, 4>{5, 6, 7, 8};
-    auto dst       = raw_buffer<int>{4};
+    auto       dst = raw_buffer<int>{4};
 
-    auto res = vault::algorithms::uninitialized_copy(
-        single_pass_input_iterator<int>{src.data()}, std::size_t{4}, dst.ptr);
+    auto res =
+      vault::algorithms::uninitialized_copy(single_pass_input_iterator<int>{src.data()}, std::size_t{4}, dst.ptr);
     REQUIRE(res.out == dst.ptr + 4);
     REQUIRE(res.value == 4);
     CHECK(dst.ptr[0] == 5);
@@ -265,7 +270,7 @@ TEST_CASE("uninitialized_copy (iterator, size) - non-contiguous & input iterator
 TEST_CASE("uninitialized_copy (iterator, size) - zero count", "[core][uninitialized_copy]") {
   auto const src_vec  = std::vector<int>{1, 2, 3};
   auto const src_list = std::list<int>{1, 2, 3};
-  auto dst            = raw_buffer<int>{1};
+  auto       dst      = raw_buffer<int>{1};
 
   auto res_ra = vault::algorithms::uninitialized_copy(src_vec.data(), std::size_t{0}, dst.ptr);
   CHECK(res_ra.out == dst.ptr);
@@ -305,9 +310,7 @@ TEST_CASE("uninitialized_copy (iterator, size) - non-trivial and exception safet
 
   SECTION("exception mid-copy destroys already-constructed destination elements") {
     tracked_value::throw_after = 2; // succeed on 0, 1; throw on 2
-    REQUIRE_THROWS_AS(
-        vault::algorithms::uninitialized_copy(src.begin(), std::size_t{4}, dst.ptr),
-        std::runtime_error);
+    REQUIRE_THROWS_AS(vault::algorithms::uninitialized_copy(src.begin(), std::size_t{4}, dst.ptr), std::runtime_error);
     CHECK(tracked_value::live_count == 4);
     CHECK(tracked_value::destroy_count == 2);
   }
@@ -328,7 +331,10 @@ TEST_CASE("uninitialized_relocate (iterator, size) - contiguous trivial fast pat
   }
 }
 
-TEST_CASE("uninitialized_relocate (iterator, size) - non-contiguous forward iterator", "[core][uninitialized_relocate]") {
+TEST_CASE(
+  "uninitialized_relocate (iterator, size) - non-contiguous forward iterator",
+  "[core][uninitialized_relocate]"
+) {
   tracked_value::reset();
 
   // Use raw_buffer wrapped in a forward_list of pointers? No, std::forward_list
@@ -343,8 +349,13 @@ TEST_CASE("uninitialized_relocate (iterator, size) - non-contiguous forward iter
 
     tracked_value* ptr{nullptr};
 
-    [[nodiscard]] auto operator*() const noexcept -> tracked_value& { return *ptr; }
-    [[nodiscard]] auto operator->() const noexcept -> tracked_value* { return ptr; }
+    [[nodiscard]] auto operator*() const noexcept -> tracked_value& {
+      return *ptr;
+    }
+
+    [[nodiscard]] auto operator->() const noexcept -> tracked_value* {
+      return ptr;
+    }
 
     auto operator++() noexcept -> non_contiguous_forward_iterator& {
       ++ptr;
@@ -404,7 +415,10 @@ TEST_CASE("uninitialized_relocate (iterator, size) - zero count", "[core][uninit
   CHECK(src.ptr[0] == 42);
 }
 
-TEST_CASE("uninitialized_relocate (iterator, size) - exception safety rolls back destination and keeps source intact", "[core][uninitialized_relocate]") {
+TEST_CASE(
+  "uninitialized_relocate (iterator, size) - exception safety rolls back destination and keeps source intact",
+  "[core][uninitialized_relocate]"
+) {
   throwing_move_value::reset();
 
   auto src = raw_buffer<throwing_move_value>{4};
@@ -415,9 +429,7 @@ TEST_CASE("uninitialized_relocate (iterator, size) - exception safety rolls back
   REQUIRE(throwing_move_value::live_count == 4);
 
   throwing_move_value::throw_after = 2; // succeed on 0, 1; throw on 2
-  REQUIRE_THROWS_AS(
-      vault::algorithms::uninitialized_relocate(src.ptr, std::size_t{4}, dst.ptr),
-      std::runtime_error);
+  REQUIRE_THROWS_AS(vault::algorithms::uninitialized_relocate(src.ptr, std::size_t{4}, dst.ptr), std::runtime_error);
 
   // Destination elements constructed before throw were destroyed; all 4 source elements remain intact
   CHECK(throwing_move_value::live_count == 4);

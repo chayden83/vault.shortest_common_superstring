@@ -211,8 +211,8 @@ namespace vault::containers {
 
   template <typename Fingerprint>
     requires std::is_integral_v<Fingerprint>
-  std::tuple<std::size_t, key_128, Fingerprint> specialized_static_index_base<Fingerprint>::operator[](key_128 hash
-  ) const {
+  std::tuple<std::size_t, key_128, Fingerprint>
+  specialized_static_index_base<Fingerprint>::operator[](key_128 hash) const {
     if (!pimpl_) [[unlikely]] {
       return {npos, hash, {}};
     } else {

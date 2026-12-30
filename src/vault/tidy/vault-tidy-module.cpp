@@ -6,11 +6,11 @@
 #include "pass-by-small-value-check.hpp"
 #include "pointer-chasing-type-check.hpp"
 #include "prefer-array-over-vector-check.hpp"
+#include "require-borrowed-ptr-decorator-check.hpp"
 #include "require-in-out-decorators-check.hpp"
+#include "require-mut-tag-check.hpp"
 #include "smart-ptr-observation-check.hpp"
 #include "use-view-types-check.hpp"
-#include "require-borrowed-ptr-decorator-check.hpp"
-#include "require-mut-tag-check.hpp"
 
 namespace custom_tidy_checks {
 
