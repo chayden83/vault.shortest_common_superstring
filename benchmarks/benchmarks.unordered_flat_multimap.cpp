@@ -72,9 +72,11 @@ namespace {
 
     [[nodiscard]] static auto full_scan_sum(map_type const& m) -> std::uint64_t {
       std::uint64_t sum = 0;
-      for (auto const& [k, v] : m) {
+      for (auto const& [k, vals] : m.buckets()) {
         (void)k;
-        sum += value_of(v);
+        for (auto const& v : vals) {
+          sum += value_of(v);
+        }
       }
       return sum;
     }

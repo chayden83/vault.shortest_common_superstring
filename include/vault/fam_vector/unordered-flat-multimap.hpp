@@ -894,6 +894,34 @@ namespace vault {
     template <typename K>
     auto mapped_values(K const&) const&& -> void = delete;
 
+    /**
+     * @brief Returns a view of `(key, span of mapped values)` pairs for every unique key.
+     * @pre When `is_lsb_eligible` is true, any value written through a returned span must
+     *      remain aligned with LSB == 0; writing a pointer with LSB == 1 violates the container's
+     *      tagging invariant and causes undefined behavior.
+     */
+    [[nodiscard]] auto buckets() & VAULT_LIFETIMEBOUND {
+      return map_ | std::views::transform([](auto& entry) noexcept {
+               return std::pair<Key const&, std::span<Mapped>>{
+                 entry.first, get_contiguous_range(entry.second)
+               };
+             });
+    }
+
+    /**
+     * @brief Returns a read-only view of `(key, span of mapped values)` pairs for every unique key.
+     * @note Prefer this accessor for full-container scans over high-multiplicity maps.
+     */
+    [[nodiscard]] auto buckets() const& VAULT_LIFETIMEBOUND {
+      return map_ | std::views::transform([](auto const& entry) noexcept {
+               return std::pair<Key const&, std::span<Mapped const>>{
+                 entry.first, get_contiguous_range(entry.second)
+               };
+             });
+    }
+
+    auto buckets() const&& -> void = delete;
+
     // ------------------------------------------------------------------------
     // Non-Member Operators (Equality)
     // ------------------------------------------------------------------------
@@ -1074,7 +1102,7 @@ namespace vault {
     /**
      * @brief Mutable contiguous range accessor.
      */
-    [[nodiscard]] constexpr auto get_contiguous_range(payload_type& payload) noexcept VAULT_LIFETIMEBOUND
+    [[nodiscard]] static constexpr auto get_contiguous_range(payload_type& payload) noexcept
       -> std::span<Mapped> {
       if constexpr (is_lsb_eligible) {
         if (!is_block(payload)) {
@@ -1092,7 +1120,7 @@ namespace vault {
     /**
      * @brief Const contiguous range accessor.
      */
-    [[nodiscard]] constexpr auto get_contiguous_range(payload_type const& payload) const noexcept VAULT_LIFETIMEBOUND
+    [[nodiscard]] static constexpr auto get_contiguous_range(payload_type const& payload) noexcept
       -> std::span<Mapped const> {
       if constexpr (is_lsb_eligible) {
         if (!is_block(payload)) {

@@ -200,6 +200,9 @@ namespace {
   template <typename M>
   concept can_call_mapped_values = requires(M&& m) { std::forward<M>(m).mapped_values(1); };
 
+  template <typename M>
+  concept can_call_buckets = requires(M&& m) { std::forward<M>(m).buckets(); };
+
 } // namespace
 
 using test_key_t    = int;
@@ -495,6 +498,119 @@ TEST_CASE("unordered_flat_multimap insertion, emplacement, and lookup", "[multim
     mut_span[0] = p2;
     REQUIRE(map.find(1)->second == p2);
     REQUIRE(std::as_const(map).mapped_values(77).size() == 12);
+
+    // Verify buckets() view: ref-qualification, range concepts, empty, inline, block-backed, mutation, and const
+    static_assert(can_call_buckets<map_type&>);
+    static_assert(can_call_buckets<map_type const&>);
+    static_assert(!can_call_buckets<map_type>);
+    static_assert(!can_call_buckets<map_type&&>);
+    static_assert(!can_call_buckets<map_type const>);
+    static_assert(!can_call_buckets<map_type const&&>);
+
+    using mut_view_t       = decltype(std::declval<map_type&>().buckets());
+    using const_view_t     = decltype(std::declval<map_type const&>().buckets());
+    using expected_mut_ref = std::pair<test_key_t const&, std::span<test_mapped_t>>;
+    using expected_cref    = std::pair<test_key_t const&, std::span<test_mapped_t const>>;
+    static_assert(std::ranges::forward_range<mut_view_t>);
+    static_assert(std::ranges::sized_range<mut_view_t>);
+    static_assert(std::ranges::view<mut_view_t>);
+    static_assert(std::ranges::forward_range<const_view_t>);
+    static_assert(std::ranges::sized_range<const_view_t>);
+    static_assert(std::ranges::view<const_view_t>);
+    static_assert(std::is_same_v<std::ranges::range_reference_t<mut_view_t>, expected_mut_ref>);
+    static_assert(std::is_same_v<std::ranges::range_reference_t<const_view_t>, expected_cref>);
+
+    {
+      auto empty_map = map_type{};
+      REQUIRE(empty_map.buckets().empty());
+      REQUIRE(empty_map.buckets().size() == 0);
+      REQUIRE(std::as_const(empty_map).buckets().empty());
+      REQUIRE(std::as_const(empty_map).buckets().size() == 0);
+    }
+
+    {
+      auto bm = map_type{};
+      bm.emplace(1, get_mock_ptr(10));
+      bm.emplace(2, get_mock_ptr(20));
+      bm.emplace(2, get_mock_ptr(21));
+
+      auto const& cbm = bm;
+      REQUIRE(cbm.buckets().size() == 2);
+
+      auto total_elements = std::size_t{0};
+      for (auto const& [k, vals] : cbm.buckets()) {
+        total_elements += vals.size();
+        if (k == 1) {
+          REQUIRE(vals.size() == 1);
+          REQUIRE(vals[0] == get_mock_ptr(10));
+        } else {
+          REQUIRE(k == 2);
+          REQUIRE(vals.size() == 2);
+          REQUIRE(vals[0] == get_mock_ptr(20));
+          REQUIRE(vals[1] == get_mock_ptr(21));
+        }
+      }
+      REQUIRE(total_elements == bm.size());
+
+      for (auto const& [k, vals] : bm.buckets()) {
+        if (k == 1) {
+          vals[0] = get_mock_ptr(11);
+        } else if (k == 2) {
+          vals[1] = get_mock_ptr(22);
+        }
+      }
+      REQUIRE(bm.mapped_values(1)[0] == get_mock_ptr(11));
+      REQUIRE(bm.mapped_values(2)[0] == get_mock_ptr(20));
+      REQUIRE(bm.mapped_values(2)[1] == get_mock_ptr(22));
+    }
+
+    {
+      auto im = vault::unordered_flat_multimap<std::uint64_t, std::int32_t>{};
+      im.emplace(1, 100);
+      for (auto j = std::int32_t{0}; j < 32; ++j) {
+        im.emplace(2, j);
+      }
+
+      REQUIRE(im.buckets().size() == 2);
+      auto sum = std::int64_t{0};
+      for (auto const& [k, vals] : std::as_const(im).buckets()) {
+        (void)k;
+        for (auto const v : vals) {
+          sum += v;
+        }
+      }
+      REQUIRE(sum == 100 + (31 * 32) / 2);
+
+      for (auto const& [k, vals] : im.buckets()) {
+        if (k == 1) {
+          vals[0] = 200;
+        }
+      }
+      REQUIRE(im.mapped_values(1)[0] == 200);
+    }
+
+    {
+      auto sm = str_map_type{};
+      sm.emplace(10, "alpha");
+      sm.emplace(20, "beta");
+      sm.emplace(20, "gamma");
+
+      REQUIRE(sm.buckets().size() == 2);
+      auto seen_count = std::size_t{0};
+      for (auto const& [k, vals] : std::as_const(sm).buckets()) {
+        seen_count += vals.size();
+        if (k == 10) {
+          REQUIRE(vals.size() == 1);
+          REQUIRE(vals[0] == "alpha");
+        } else {
+          REQUIRE(k == 20);
+          REQUIRE(vals.size() == 2);
+          REQUIRE(vals[0] == "beta");
+          REQUIRE(vals[1] == "gamma");
+        }
+      }
+      REQUIRE(seen_count == sm.size());
+    }
   }
 
   SECTION("Variadic emplace (0-arg & piecewise_construct) for non-LSB mapped type") {
