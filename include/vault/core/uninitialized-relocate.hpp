@@ -11,7 +11,8 @@
 #include <utility>
 
 #include <vault/core/concepts.hpp>
-#include <vault/core/uninitialized-copy.hpp>
+#include <vault/core/destroy.hpp>
+#include <vault/core/lifetime.hpp>
 
 namespace vault::algorithms {
 
@@ -36,27 +37,27 @@ constexpr auto relocate_loop(I first, S last, O out, Alloc& alloc) -> std::range
     I current_in = first;
 
     constexpr bool is_nothrow =
-        noexcept(detail::allocator_construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in))) &&
+        noexcept(vault::algorithms::construct_at(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in))) &&
         noexcept(*current_in) &&
         noexcept(++current_in) &&
         noexcept(current_in != last);
 
     if constexpr (is_nothrow) {
         for (; current_in != last; ++current_in, (void)++current_out) {
-            detail::allocator_construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
+            vault::algorithms::construct_at(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
         }
     } else {
         try {
             for (; current_in != last; ++current_in, (void)++current_out) {
-                detail::allocator_construct(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
+                vault::algorithms::construct_at(alloc, std::to_address(current_out), std::move_if_noexcept(*current_in));
             }
         } catch (...) {
-            vault::algorithms::destroy_range(alloc, out, current_out);
+            vault::algorithms::destroy(out, current_out, alloc);
             throw;
         }
     }
 
-    vault::algorithms::destroy_range(alloc, first, last);
+    vault::algorithms::destroy(first, last, alloc);
     return {current_in, current_out};
 }
 
@@ -93,6 +94,20 @@ struct uninitialized_relocate_fn {
         }
 
         return detail::relocate_loop(std::move(first), std::move(last), std::move(out), alloc);
+    }
+
+    template <std::forward_iterator I, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>
+    requires vault::concepts::allocator_constructible<Alloc, std::iter_value_t<O>, decltype(std::move_if_noexcept(*std::declval<I&>()))> &&
+             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<O>> &&
+             vault::concepts::allocator_destroyable<Alloc, std::iter_value_t<I>>
+    static constexpr auto operator()(I first, std::size_t count, O out, Alloc&& alloc = Alloc{}) -> std::ranges::in_out_result<I, O> {
+        auto const diff = static_cast<std::iter_difference_t<I>>(count);
+        if constexpr (std::random_access_iterator<I>) {
+            return operator()(first, first + diff, std::move(out), alloc);
+        } else {
+            auto res = operator()(std::counted_iterator(std::move(first), diff), std::default_sentinel, std::move(out), alloc);
+            return {std::move(res.in).base(), std::move(res.out)};
+        }
     }
 
     template <std::ranges::forward_range R, typename O, typename Alloc = std::allocator<std::iter_value_t<O>>>

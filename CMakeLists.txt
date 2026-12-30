@@ -31,6 +31,7 @@ add_subdirectory(src/vault/string_arena)
 #add_subdirectory(src/vault/tidy)
 
 if(VAULT_SHORTEST_COMMON_SUPERSTRING_BUILD_TESTS)
+  add_subdirectory(tests/vault/core)
   add_subdirectory(tests/vault/flat_map)
   add_subdirectory(tests/vault/fam_vector)
   add_subdirectory(tests/vault/algorithm)

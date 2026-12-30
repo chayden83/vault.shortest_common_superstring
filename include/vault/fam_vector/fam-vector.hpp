@@ -267,7 +267,7 @@ namespace vault::containers {
     }
 
     auto destroy_range(pointer first, pointer last) noexcept -> void {
-      vault::algorithms::destroy_range(alloc_, first, last);
+      vault::algorithms::destroy(first, last, alloc_);
     }
 
     template <typename U>

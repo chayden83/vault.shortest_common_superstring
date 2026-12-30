@@ -11,6 +11,7 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(Catch2)
+set(FLATBUFFERS_BUILD_TESTS OFF)
 FetchContent_MakeAvailable(flatbuffers)
 
 include("${flatbuffers_SOURCE_DIR}/CMake/BuildFlatBuffers.cmake")

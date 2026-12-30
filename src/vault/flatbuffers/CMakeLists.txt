@@ -4,6 +4,7 @@ FetchContent_Declare(
   GIT_TAG        v24.3.25
 )
 
+set(FLATBUFFERS_BUILD_TESTS OFF)
 FetchContent_MakeAvailable(flatbuffers)
 
 vault_add_header_only_library(vault.flatbuffers)
